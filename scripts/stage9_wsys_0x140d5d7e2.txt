@@ -1,0 +1,175 @@
+######## wsys_0x140d5d7e2  0x140d5d7e2-0x140d5da2d ########
+  0x140d5d7e2  movzx    eax, byte ptr [rbx]
+  0x140d5d7e5  cmp      bp, 2
+  0x140d5d7e9  jne      0x140d5d877
+  0x140d5d7ef  test     al, al
+  0x140d5d7f1  je       0x140d5d819
+  0x140d5d7f3  mov      rax, qword ptr [rbx + 8]
+  0x140d5d7f7  test     rax, rax
+  0x140d5d7fa  je       0x140d5d819
+  0x140d5d7fc  mov      r8, qword ptr [rbx + 0x10]
+  0x140d5d800  test     r8, r8
+  0x140d5d803  je       0x140d5d819
+  0x140d5d805  movzx    edx, cx
+  0x140d5d808  cmp      edx, dword ptr [rax + 0x10]
+  0x140d5d80b  jae      0x140d5d819
+  0x140d5d80d  lea      edx, [rdx*4]
+  0x140d5d814  add      rdx, r8
+  0x140d5d817  jmp      0x140d5d81c   ; func 0x140d5d81c size=0x24b
+  0x140d5d819  mov      rdx, rdi
+  0x140d5d81c  mov      r8b, 2
+  0x140d5d81f  mov      rcx, rsi
+  0x140d5d822  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d827  test     al, al
+  0x140d5d829  je       0x140d5da26
+  0x140d5d82f  cmp      byte ptr [rbx], dil
+  0x140d5d832  je       0x140d5d85a
+  0x140d5d834  mov      rax, qword ptr [rbx + 8]
+  0x140d5d838  test     rax, rax
+  0x140d5d83b  je       0x140d5d85a
+  0x140d5d83d  mov      rdx, qword ptr [rbx + 0x10]
+  0x140d5d841  test     rdx, rdx
+  0x140d5d844  je       0x140d5d85a
+  0x140d5d846  movzx    ecx, word ptr [r14 + 2]
+  0x140d5d84b  cmp      ecx, dword ptr [rax + 0x10]
+  0x140d5d84e  jae      0x140d5d85a
+  0x140d5d850  lea      edi, [rcx*4]
+  0x140d5d857  add      rdi, rdx
+  0x140d5d85a  mov      r8b, 2
+  0x140d5d85d  mov      rdx, rdi
+  0x140d5d860  mov      rcx, rsi
+  0x140d5d863  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d868  test     al, al
+  0x140d5d86a  je       0x140d5da26
+  0x140d5d870  mov      al, 1
+  0x140d5d872  jmp      0x140d5d7c7   ; func 0x140d5d7c7 size=0x27
+  0x140d5d877  cmp      bp, 3
+  0x140d5d87b  jne      0x140d5d931
+  0x140d5d881  test     al, al
+  0x140d5d883  je       0x140d5d8ab
+  0x140d5d885  mov      rax, qword ptr [rbx + 8]
+  0x140d5d889  test     rax, rax
+  0x140d5d88c  je       0x140d5d8ab
+  0x140d5d88e  mov      r8, qword ptr [rbx + 0x10]
+  0x140d5d892  test     r8, r8
+  0x140d5d895  je       0x140d5d8ab
+  0x140d5d897  movzx    edx, cx
+  0x140d5d89a  cmp      edx, dword ptr [rax + 0x10]
+  0x140d5d89d  jae      0x140d5d8ab
+  0x140d5d89f  lea      edx, [rdx*4]
+  0x140d5d8a6  add      rdx, r8
+  0x140d5d8a9  jmp      0x140d5d8ae   ; func 0x140d5d8ae size=0x24b
+  0x140d5d8ab  mov      rdx, rdi
+  0x140d5d8ae  mov      r8b, 1
+  0x140d5d8b1  mov      rcx, rsi
+  0x140d5d8b4  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d8b9  test     al, al
+  0x140d5d8bb  je       0x140d5da26
+  0x140d5d8c1  cmp      byte ptr [rbx], dil
+  0x140d5d8c4  je       0x140d5d8ee
+  0x140d5d8c6  mov      rax, qword ptr [rbx + 8]
+  0x140d5d8ca  test     rax, rax
+  0x140d5d8cd  je       0x140d5d8ee
+  0x140d5d8cf  mov      rcx, qword ptr [rbx + 0x10]
+  0x140d5d8d3  test     rcx, rcx
+  0x140d5d8d6  je       0x140d5d8ee
+  0x140d5d8d8  movzx    edx, word ptr [r14 + 2]
+  0x140d5d8dd  cmp      edx, dword ptr [rax + 0x10]
+  0x140d5d8e0  jae      0x140d5d8ee
+  0x140d5d8e2  lea      edx, [rdx*4]
+  0x140d5d8e9  add      rdx, rcx
+  0x140d5d8ec  jmp      0x140d5d8f1   ; func 0x140d5d8f1 size=0x24b
+  0x140d5d8ee  mov      rdx, rdi
+  0x140d5d8f1  mov      r8b, 1
+  0x140d5d8f4  mov      rcx, rsi
+  0x140d5d8f7  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d8fc  test     al, al
+  0x140d5d8fe  je       0x140d5da26
+  0x140d5d904  cmp      byte ptr [rbx], dil
+  0x140d5d907  je       0x140d5d85a
+  0x140d5d90d  mov      rax, qword ptr [rbx + 8]
+  0x140d5d911  test     rax, rax
+  0x140d5d914  je       0x140d5d85a
+  0x140d5d91a  mov      rdx, qword ptr [rbx + 0x10]
+  0x140d5d91e  test     rdx, rdx
+  0x140d5d921  je       0x140d5d85a
+  0x140d5d927  movzx    ecx, word ptr [r14 + 4]
+  0x140d5d92c  jmp      0x140d5d84b   ; func 0x140d5d84b size=0x24b
+  0x140d5d931  test     al, al
+  0x140d5d933  je       0x140d5d95b
+  0x140d5d935  mov      rax, qword ptr [rbx + 8]
+  0x140d5d939  test     rax, rax
+  0x140d5d93c  je       0x140d5d95b
+  0x140d5d93e  mov      r8, qword ptr [rbx + 0x10]
+  0x140d5d942  test     r8, r8
+  0x140d5d945  je       0x140d5d95b
+  0x140d5d947  movzx    edx, cx
+  0x140d5d94a  cmp      edx, dword ptr [rax + 0x10]
+  0x140d5d94d  jae      0x140d5d95b
+  0x140d5d94f  lea      edx, [rdx*4]
+  0x140d5d956  add      rdx, r8
+  0x140d5d959  jmp      0x140d5d95e   ; func 0x140d5d95e size=0x24b
+  0x140d5d95b  mov      rdx, rdi
+  0x140d5d95e  mov      r8b, 1
+  0x140d5d961  mov      rcx, rsi
+  0x140d5d964  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d969  test     al, al
+  0x140d5d96b  je       0x140d5da26
+  0x140d5d971  cmp      byte ptr [rbx], dil
+  0x140d5d974  je       0x140d5d99e
+  0x140d5d976  mov      rax, qword ptr [rbx + 8]
+  0x140d5d97a  test     rax, rax
+  0x140d5d97d  je       0x140d5d99e
+  0x140d5d97f  mov      rcx, qword ptr [rbx + 0x10]
+  0x140d5d983  test     rcx, rcx
+  0x140d5d986  je       0x140d5d99e
+  0x140d5d988  movzx    edx, word ptr [r14 + 2]
+  0x140d5d98d  cmp      edx, dword ptr [rax + 0x10]
+  0x140d5d990  jae      0x140d5d99e
+  0x140d5d992  lea      edx, [rdx*4]
+  0x140d5d999  add      rdx, rcx
+  0x140d5d99c  jmp      0x140d5d9a1   ; func 0x140d5d9a1 size=0x24b
+  0x140d5d99e  mov      rdx, rdi
+  0x140d5d9a1  mov      r8b, 1
+  0x140d5d9a4  mov      rcx, rsi
+  0x140d5d9a7  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d9ac  test     al, al
+  0x140d5d9ae  je       0x140d5da26
+  0x140d5d9b0  cmp      byte ptr [rbx], dil
+  0x140d5d9b3  je       0x140d5d9dd
+  0x140d5d9b5  mov      rax, qword ptr [rbx + 8]
+  0x140d5d9b9  test     rax, rax
+  0x140d5d9bc  je       0x140d5d9dd
+  0x140d5d9be  mov      rcx, qword ptr [rbx + 0x10]
+  0x140d5d9c2  test     rcx, rcx
+  0x140d5d9c5  je       0x140d5d9dd
+  0x140d5d9c7  movzx    edx, word ptr [r14 + 4]
+  0x140d5d9cc  cmp      edx, dword ptr [rax + 0x10]
+  0x140d5d9cf  jae      0x140d5d9dd
+  0x140d5d9d1  lea      edx, [rdx*4]
+  0x140d5d9d8  add      rdx, rcx
+  0x140d5d9db  jmp      0x140d5d9e0   ; func 0x140d5d9e0 size=0x24b
+  0x140d5d9dd  mov      rdx, rdi
+  0x140d5d9e0  mov      r8b, 1
+  0x140d5d9e3  mov      rcx, rsi
+  0x140d5d9e6  call     0x140d5c020   ; func 0x140d5c020 size=0x62
+  0x140d5d9eb  test     al, al
+  0x140d5d9ed  je       0x140d5da26
+  0x140d5d9ef  cmp      byte ptr [rbx], dil
+  0x140d5d9f2  je       0x140d5da1e
+  0x140d5d9f4  mov      rcx, qword ptr [rbx + 8]
+  0x140d5d9f8  test     rcx, rcx
+  0x140d5d9fb  je       0x140d5da1e
+  0x140d5d9fd  mov      rdx, qword ptr [rbx + 0x10]
+  0x140d5da01  test     rdx, rdx
+  0x140d5da04  je       0x140d5da1e
+  0x140d5da06  movzx    eax, bp
+  0x140d5da09  movzx    eax, word ptr [r14 + rax*2 - 2]
+  0x140d5da0f  cmp      eax, dword ptr [rcx + 0x10]
+  0x140d5da12  jae      0x140d5da1e
+  0x140d5da14  lea      edi, [rax*4]
+  0x140d5da1b  add      rdi, rdx
+  0x140d5da1e  mov      r8b, 1
+  0x140d5da21  jmp      0x140d5d85d   ; func 0x140d5d85d size=0x24b
+  0x140d5da26  xor      al, al
+  0x140d5da28  jmp      0x140d5d7c7   ; func 0x140d5d7c7 size=0x27

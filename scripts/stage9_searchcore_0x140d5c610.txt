@@ -1,0 +1,24 @@
+######## searchcore_0x140d5c610  0x140d5c610-0x140d5c65f ########
+  0x140d5c610  mov      qword ptr [rsp + 0x18], rbx
+  0x140d5c615  push     rbp
+  0x140d5c616  push     rsi
+  0x140d5c617  push     r12
+  0x140d5c619  push     r13
+  0x140d5c61b  push     r15
+  0x140d5c61d  sub      rsp, 0x30
+  0x140d5c621  movzx    r13d, byte ptr [rsp + 0x80]
+  0x140d5c62a  mov      r12, r9
+  0x140d5c62d  mov      byte ptr [rsp + 0x20], r13b
+  0x140d5c632  mov      rsi, r8
+  0x140d5c635  mov      ebx, edx
+  0x140d5c637  mov      rbp, rcx
+  0x140d5c63a  call     0x140d5c1c0   ; func 0x140d5c1c0 size=0x368
+  0x140d5c63f  mov      r10, qword ptr [rbp + 0x10]
+  0x140d5c643  lea      eax, [rbx + 1]
+  0x140d5c646  mov      r9d, eax
+  0x140d5c649  lea      rax, [r10 + rax*8]
+  0x140d5c64d  mov      r15d, dword ptr [r9 + rax + 1]
+  0x140d5c652  lea      rax, [r10 + rbx*8]
+  0x140d5c656  mov      ebx, dword ptr [rbx + rax + 1]
+  0x140d5c65a  cmp      ebx, r15d
+  0x140d5c65d  jae      0x140d5c6ba
