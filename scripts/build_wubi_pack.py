@@ -23,8 +23,8 @@ from collections import OrderedDict
 sys.path.insert(0, r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts")
 from decode_sysdict import key_at
 
-WUBI_PATH = r"C:\Program Files\DoubaoIME\files\data\dict\642794bb90df"
-PYIN_PATH = r"C:\Program Files\DoubaoIME\files\data\dict\991bca749d55"
+WUBI_PATH = r"C:\Program Files\DoubaoIME\versions\v0.9.0.0\files\data\dict\642794bb90df"
+PYIN_PATH = r"C:\Program Files\DoubaoIME\versions\v0.9.0.0\files\data\dict\991bca749d55"
 CODE_PATH = r"C:\Users\Administrator\Documents\[ 小鹤自改 ]\简单鹤V9.3.0.txt"
 W2O_PATH = r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts\pinyin_word2off.json"
 OUT_PATH = r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts\new_wubi86.bin"

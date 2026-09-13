@@ -18,8 +18,8 @@ decode_sysdict.py —— 豆包五笔系统词库完整解码器（2026-09-14 �
 """
 import struct, sys, json
 
-WUBI = r"C:\Program Files\DoubaoIME\files\data\dict\642794bb90df"
-PYIN = r"C:\Program Files\DoubaoIME\files\data\dict\991bca749d55"
+WUBI = r"C:\Program Files\DoubaoIME\versions\v0.9.0.0\files\data\dict\642794bb90df"
+PYIN = r"C:\Program Files\DoubaoIME\versions\v0.9.0.0\files\data\dict\991bca749d55"
 
 SLOT_BASE = 0x1C          # 槽位表（条0=哨兵，条1..=根层a-y）
 NODE_STREAM = 0x15EC20    # 节点流
