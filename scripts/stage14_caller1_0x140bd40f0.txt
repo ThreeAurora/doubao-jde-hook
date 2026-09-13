@@ -1,0 +1,228 @@
+######## caller1_0x140bd40f0 ########
+  0x140bd40f0  mov      qword ptr [rsp + 0x18], rbx
+  0x140bd40f5  push     rbp
+  0x140bd40f6  push     rsi
+  0x140bd40f7  push     rdi
+  0x140bd40f8  push     r12
+  0x140bd40fa  push     r13
+  0x140bd40fc  push     r14
+  0x140bd40fe  push     r15
+  0x140bd4100  mov      rbp, rsp
+  0x140bd4103  sub      rsp, 0x80
+  0x140bd410a  mov      rbx, qword ptr [rdx]
+  0x140bd410d  mov      r15, rcx
+  0x140bd4110  mov      r13, qword ptr [rdx + 8]
+  0x140bd4114  cmp      rbx, r13
+  0x140bd4117  je       0x140bd43c9
+  0x140bd411d  xor      esi, esi
+  0x140bd411f  lea      r14, [rip + 0x681522]   ; [0x141255648] 'EngineState::Set::WubiPinyinMix {}'
+  0x140bd4126  lea      r12, [rip + 0x68157b]   ; [0x1412556a8] 'EngineState::Set::WubiPinyinWubiHint {}'
+  0x140bd412d  nop      dword ptr [rax]
+  0x140bd4130  mov      rax, qword ptr [rbx]
+  0x140bd4133  cmp      rax, 0x10
+  0x140bd4137  jne      0x140bd4269
+  0x140bd413d  mov      rcx, qword ptr [rbx + 8]
+  0x140bd4141  test     rcx, rcx
+  0x140bd4144  je       0x140bd43e6
+  0x140bd414a  mov      rax, qword ptr [rcx]
+  0x140bd414d  call     qword ptr [rax + 8]
+  0x140bd4150  lea      rdx, [rip + 0xa42909]   ; [0x141616a60] 00 00 00 00 00 00 00 00 2e 3f 41 57
+  0x140bd4157  lea      rcx, [rax + 8]
+  0x140bd415b  call     0x140e8f0c4
+  0x140bd4160  test     eax, eax
+  0x140bd4162  jne      0x140bd43e6
+  0x140bd4168  mov      rax, qword ptr [rbx + 8]
+  0x140bd416c  movzx    edi, byte ptr [rax + 8]
+  0x140bd4170  cmp      byte ptr [r15 + 0x407c8], dil
+  0x140bd4177  je       0x140bd43bc
+  0x140bd417d  mov      rcx, qword ptr [r15 + 0x20]
+  0x140bd4181  mov      byte ptr [r15 + 0x407c8], dil
+  0x140bd4188  mov      byte ptr [rcx], 0
+  0x140bd418b  mov      qword ptr [rcx + 0x20], rsi
+  0x140bd418f  mov      qword ptr [rcx + 0x28], rsi
+  0x140bd4193  add      rcx, 8
+  0x140bd4197  call     0x140b0d120
+  0x140bd419c  lea      rcx, [r15 + 0x30]
+  0x140bd41a0  call     0x140d583f0   ; func 0x140d583f0 size=0x30
+  0x140bd41a5  lea      rcx, [r15 + 0x290]
+  0x140bd41ac  call     0x140d5de00   ; func 0x140d5de00 size=0x32
+  0x140bd41b1  lea      rcx, [r15 + 0xa8]
+  0x140bd41b8  call     0x140d61ac0   ; func 0x140d61ac0 size=0x1d
+  0x140bd41bd  lea      rcx, [r15 + 0x403d0]
+  0x140bd41c4  call     0x140d4ab30   ; func 0x140d4ab30 size=0x3a
+  0x140bd41c9  lea      rcx, [r15 + 8]
+  0x140bd41cd  call     0x140b0d120
+  0x140bd41d2  lea      rcx, [r15 + 0x404a0]
+  0x140bd41d9  call     0x140d43310
+  0x140bd41de  lea      rcx, [r15 + 0x40768]
+  0x140bd41e5  call     0x140c0a0b0   ; func 0x140c0a0b0 size=0x55
+  0x140bd41ea  movzx    edx, dil
+  0x140bd41ee  mov      rcx, r15
+  0x140bd41f1  call     0x140bd46a0   ; func 0x140bd46a0 size=0x554
+  0x140bd41f6  test     eax, eax
+  0x140bd41f8  jne      0x140bd4429
+  0x140bd41fe  movzx    r9d, dil
+  0x140bd4202  mov      qword ptr [rsp + 0x20], 0
+  0x140bd420b  mov      r8b, 1
+  0x140bd420e  lea      rdx, [r15 + 0x402d0]
+  0x140bd4215  lea      rcx, [r15 + 0xa8]
+  0x140bd421c  call     0x140d61210   ; func 0x140d61210 size=0x1b0
+  0x140bd4221  test     al, al
+  0x140bd4223  je       0x140bd4429
+  0x140bd4229  movzx    r9d, dil
+  0x140bd422d  mov      qword ptr [rsp + 0x20], 0
+  0x140bd4236  mov      r8b, 1
+  0x140bd4239  lea      rdx, [r15 + 0x402d0]
+  0x140bd4240  lea      rcx, [r15 + 0x403d0]
+  0x140bd4247  call     0x140d4a660   ; func 0x140d4a660 size=0x1c1
+  0x140bd424c  test     al, al
+  0x140bd424e  je       0x140bd4429
+  0x140bd4254  xor      esi, esi
+  0x140bd4256  lea      r14, [rip + 0x6813eb]   ; [0x141255648] 'EngineState::Set::WubiPinyinMix {}'
+  0x140bd425d  lea      r12, [rip + 0x681444]   ; [0x1412556a8] 'EngineState::Set::WubiPinyinWubiHint {}'
+  0x140bd4264  jmp      0x140bd43bc   ; func 0x140bd43bc size=0x41b
+  0x140bd4269  cmp      rax, 0x11
+  0x140bd426d  jne      0x140bd42c9
+  0x140bd426f  mov      rcx, qword ptr [rbx + 8]
+  0x140bd4273  test     rcx, rcx
+  0x140bd4276  je       0x140bd442d
+  0x140bd427c  mov      rax, qword ptr [rcx]
+  0x140bd427f  call     qword ptr [rax + 8]
+  0x140bd4282  lea      rdx, [rip + 0xa41f2f]   ; [0x1416161b8] 00 00 00 00 00 00 00 00 2e 5f 4e 00
+  0x140bd4289  lea      rcx, [rax + 8]
+  0x140bd428d  call     0x140e8f0c4
+  0x140bd4292  test     eax, eax
+  0x140bd4294  jne      0x140bd442d
+  0x140bd429a  mov      rax, qword ptr [rbx + 8]
+  0x140bd429e  movzx    edi, byte ptr [rax + 8]
+  0x140bd42a2  mov      byte ptr [rbp - 0x50], dil
+  0x140bd42a6  call     0x140be7820
+  0x140bd42ab  mov      qword ptr [rbp - 0x20], r14
+  0x140bd42af  mov      edx, 0x1be
+  0x140bd42b4  mov      qword ptr [rbp - 0x18], 0x22
+  0x140bd42bc  movaps   xmm0, xmmword ptr [rbp - 0x20]
+  0x140bd42c0  mov      byte ptr [rax + 3], dil
+  0x140bd42c4  jmp      0x140bd438c   ; func 0x140bd438c size=0x41b
+  0x140bd42c9  cmp      rax, 0x12
+  0x140bd42cd  jne      0x140bd4326
+  0x140bd42cf  mov      rcx, qword ptr [rbx + 8]
+  0x140bd42d3  test     rcx, rcx
+  0x140bd42d6  je       0x140bd4477
+  0x140bd42dc  mov      rax, qword ptr [rcx]
+  0x140bd42df  call     qword ptr [rax + 8]
+  0x140bd42e2  lea      rdx, [rip + 0xa41ecf]   ; [0x1416161b8] 00 00 00 00 00 00 00 00 2e 5f 4e 00
+  0x140bd42e9  lea      rcx, [rax + 8]
+  0x140bd42ed  call     0x140e8f0c4
+  0x140bd42f2  test     eax, eax
+  0x140bd42f4  jne      0x140bd4477
+  0x140bd42fa  mov      rax, qword ptr [rbx + 8]
+  0x140bd42fe  movzx    edi, byte ptr [rax + 8]
+  0x140bd4302  mov      byte ptr [rbp - 0x50], dil
+  0x140bd4306  call     0x140be7820
+  0x140bd430b  mov      qword ptr [rbp - 0x10], r12
+  0x140bd430f  mov      edx, 0x1c6
+  0x140bd4314  mov      qword ptr [rbp - 8], 0x27
+  0x140bd431c  movaps   xmm0, xmmword ptr [rbp - 0x10]
+  0x140bd4320  mov      byte ptr [rax + 4], dil
+  0x140bd4324  jmp      0x140bd438c   ; func 0x140bd438c size=0x41b
+  0x140bd4326  cmp      rax, 0x13
+  0x140bd432a  jne      0x140bd43bc
+  0x140bd4330  mov      rcx, qword ptr [rbx + 8]
+  0x140bd4334  test     rcx, rcx
+  0x140bd4337  je       0x140bd44c1
+  0x140bd433d  mov      rax, qword ptr [rcx]
+  0x140bd4340  call     qword ptr [rax + 8]
+  0x140bd4343  lea      rdx, [rip + 0xa41e6e]   ; [0x1416161b8] 00 00 00 00 00 00 00 00 2e 5f 4e 00
+  0x140bd434a  lea      rcx, [rax + 8]
+  0x140bd434e  call     0x140e8f0c4
+  0x140bd4353  test     eax, eax
+  0x140bd4355  jne      0x140bd44c1
+  0x140bd435b  mov      rax, qword ptr [rbx + 8]
+  0x140bd435f  movzx    edi, byte ptr [rax + 8]
+  0x140bd4363  mov      byte ptr [rbp - 0x50], dil
+  0x140bd4367  call     0x140be7820
+  0x140bd436c  mov      qword ptr [rbp - 0x38], 0x20
+  0x140bd4374  mov      edx, 0x1ce
+  0x140bd4379  mov      byte ptr [rax + 5], dil
+  0x140bd437d  lea      rax, [rip + 0x68137c]   ; [0x141255700] 'EngineState::Set::SysWubiHint {}'
+  0x140bd4384  mov      qword ptr [rbp - 0x40], rax
+  0x140bd4388  movaps   xmm0, xmmword ptr [rbp - 0x40]
+  0x140bd438c  lea      rax, [rbp - 0x50]
+  0x140bd4390  movdqa   xmmword ptr [rbp - 0x30], xmm0
+  0x140bd4395  mov      qword ptr [rsp + 0x28], rax
+  0x140bd439a  lea      r8, [rip + 0x68124f]   ; [0x1412555f0] 'oime_engine::wubi::Engine::Set'
+  0x140bd43a1  lea      rax, [rbp - 0x30]
+  0x140bd43a5  mov      r9d, 1
+  0x140bd43ab  lea      rcx, [rip + 0x680f8e]   ; [0x141255340] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\engine.c'
+  0x140bd43b2  mov      qword ptr [rsp + 0x20], rax
+  0x140bd43b7  call     0x140b740a0   ; func 0x140b740a0 size=0x18f
+  0x140bd43bc  add      rbx, 0x10
+  0x140bd43c0  cmp      rbx, r13
+  0x140bd43c3  jne      0x140bd4130
+  0x140bd43c9  mov      al, 1
+  0x140bd43cb  mov      rbx, qword ptr [rsp + 0xd0]
+  0x140bd43d3  add      rsp, 0x80
+  0x140bd43da  pop      r15
+  0x140bd43dc  pop      r14
+  0x140bd43de  pop      r13
+  0x140bd43e0  pop      r12
+  0x140bd43e2  pop      rdi
+  0x140bd43e3  pop      rsi
+  0x140bd43e4  pop      rbp
+  0x140bd43e5  ret      
+  0x140bd43e6  lea      rax, [rip + 0x6811d3]   ; [0x1412555c0] 'EngineState::Set::WubiDictType get value failed'
+  0x140bd43ed  mov      qword ptr [rbp - 0x38], 0x2f
+  0x140bd43f5  mov      qword ptr [rbp - 0x40], rax
+  0x140bd43f9  lea      r8, [rip + 0x6811f0]   ; [0x1412555f0] 'oime_engine::wubi::Engine::Set'
+  0x140bd4400  movaps   xmm0, xmmword ptr [rbp - 0x40]
+  0x140bd4404  lea      rax, [rbp - 0x30]
+  0x140bd4408  mov      r9d, 3
+  0x140bd440e  movdqa   xmmword ptr [rbp - 0x30], xmm0
+  0x140bd4413  mov      edx, 0x19f
+  0x140bd4418  mov      qword ptr [rsp + 0x20], rax
+  0x140bd441d  lea      rcx, [rip + 0x680f1c]   ; [0x141255340] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\engine.c'
+  0x140bd4424  call     0x140aef480   ; func 0x140aef480 size=0x18b
+  0x140bd4429  xor      al, al
+  0x140bd442b  jmp      0x140bd43cb   ; func 0x140bd43cb size=0x41b
+  0x140bd442d  lea      rax, [rip + 0x6811dc]   ; [0x141255610] 'EngineState::Set::WubiPinyinMix get value failed'
+  0x140bd4434  mov      qword ptr [rbp - 0x38], 0x30
+  0x140bd443c  mov      qword ptr [rbp - 0x40], rax
+  0x140bd4440  lea      r8, [rip + 0x6811a9]   ; [0x1412555f0] 'oime_engine::wubi::Engine::Set'
+  0x140bd4447  movaps   xmm0, xmmword ptr [rbp - 0x40]
+  0x140bd444b  lea      rax, [rbp - 0x30]
+  0x140bd444f  mov      r9d, 3
+  0x140bd4455  movdqa   xmmword ptr [rbp - 0x30], xmm0
+  0x140bd445a  mov      edx, 0x1ba
+  0x140bd445f  mov      qword ptr [rsp + 0x20], rax
+  0x140bd4464  lea      rcx, [rip + 0x680ed5]   ; [0x141255340] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\engine.c'
+  0x140bd446b  call     0x140aef480   ; func 0x140aef480 size=0x18b
+  0x140bd4470  xor      al, al
+  0x140bd4472  jmp      0x140bd43cb   ; func 0x140bd43cb size=0x41b
+  0x140bd4477  lea      rax, [rip + 0x6811f2]   ; [0x141255670] 'EngineState::Set::WubiPinyinWubiHint get value failed'
+  0x140bd447e  mov      qword ptr [rbp - 0x38], 0x35
+  0x140bd4486  mov      qword ptr [rbp - 0x40], rax
+  0x140bd448a  lea      r8, [rip + 0x68115f]   ; [0x1412555f0] 'oime_engine::wubi::Engine::Set'
+  0x140bd4491  movaps   xmm0, xmmword ptr [rbp - 0x40]
+  0x140bd4495  lea      rax, [rbp - 0x30]
+  0x140bd4499  mov      r9d, 3
+  0x140bd449f  movdqa   xmmword ptr [rbp - 0x30], xmm0
+  0x140bd44a4  mov      edx, 0x1c2
+  0x140bd44a9  mov      qword ptr [rsp + 0x20], rax
+  0x140bd44ae  lea      rcx, [rip + 0x680e8b]   ; [0x141255340] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\engine.c'
+  0x140bd44b5  call     0x140aef480   ; func 0x140aef480 size=0x18b
+  0x140bd44ba  xor      al, al
+  0x140bd44bc  jmp      0x140bd43cb   ; func 0x140bd43cb size=0x41b
+  0x140bd44c1  lea      rax, [rip + 0x681208]   ; [0x1412556d0] 'EngineState::Set::SysWubiHint get value failed'
+  0x140bd44c8  mov      qword ptr [rbp - 0x38], 0x2e
+  0x140bd44d0  mov      qword ptr [rbp - 0x40], rax
+  0x140bd44d4  lea      r8, [rip + 0x681115]   ; [0x1412555f0] 'oime_engine::wubi::Engine::Set'
+  0x140bd44db  movaps   xmm0, xmmword ptr [rbp - 0x40]
+  0x140bd44df  lea      rax, [rbp - 0x30]
+  0x140bd44e3  mov      r9d, 3
+  0x140bd44e9  movdqa   xmmword ptr [rbp - 0x30], xmm0
+  0x140bd44ee  mov      edx, 0x1ca
+  0x140bd44f3  mov      qword ptr [rsp + 0x20], rax
+  0x140bd44f8  lea      rcx, [rip + 0x680e41]   ; [0x141255340] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\engine.c'
+  0x140bd44ff  call     0x140aef480   ; func 0x140aef480 size=0x18b
+  0x140bd4504  xor      al, al
+  0x140bd4506  jmp      0x140bd43cb   ; func 0x140bd43cb size=0x41b

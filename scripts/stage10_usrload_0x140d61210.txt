@@ -1,0 +1,86 @@
+######## usrload_0x140d61210  0x140d61210-0x140d613c0 ########
+  0x140d61210  push     rbp
+  0x140d61212  push     rsi
+  0x140d61213  push     rdi
+  0x140d61214  sub      rsp, 0xa0
+  0x140d6121b  mov      qword ptr [rsp + 0x30], 0xfffffffffffffffe
+  0x140d61224  mov      qword ptr [rsp + 0xd8], rbx
+  0x140d6122c  mov      rax, qword ptr [rip + 0x8ac055]   ; [0x14160d288] 32 a2 df 2d 99 2b 00 00 75 98 00 00
+  0x140d61233  xor      rax, rsp
+  0x140d61236  mov      qword ptr [rsp + 0x90], rax
+  0x140d6123e  movzx    esi, r8b
+  0x140d61242  mov      rdi, rdx
+  0x140d61245  mov      rbx, rcx
+  0x140d61248  mov      rbp, qword ptr [rsp + 0xe0]
+  0x140d61250  movdqa   xmm0, xmmword ptr [rip + 0x28f9a8]   ; [0x140ff0c00] 00 00 00 00 00 00 00 00 0f 00 00 00
+  0x140d61258  movdqa   xmmword ptr [rsp + 0x50], xmm0
+  0x140d6125e  mov      byte ptr [rsp + 0x40], 0
+  0x140d61263  test     r9b, r9b
+  0x140d61266  jne      0x140d61291
+  0x140d61268  mov      r8d, 0xe
+  0x140d6126e  lea      rdx, [rip + 0x5a8ce3]   ; [0x141309f58] 'wubi86_usr.dat'
+  0x140d61275  lea      rcx, [rsp + 0x40]
+  0x140d6127a  call     0x1406f6910   ; func 0x1406f6910 size=0x87
+  0x140d6127f  mov      dword ptr [rsp + 0x60], 0x7d01
+  0x140d61287  mov      dword ptr [rsp + 0x64], 0x134b107
+  0x140d6128f  jmp      0x140d612e5   ; func 0x140d612e5 size=0x1b0
+  0x140d61291  cmp      r9b, 1
+  0x140d61295  jne      0x140d612b8
+  0x140d61297  mov      r8d, 0xe
+  0x140d6129d  lea      rdx, [rip + 0x5a8cc4]   ; [0x141309f68] 'wubi98_usr.dat'
+  0x140d612a4  lea      rcx, [rsp + 0x40]
+  0x140d612a9  call     0x1406f6910   ; func 0x1406f6910 size=0x87
+  0x140d612ae  mov      dword ptr [rsp + 0x60], 0x7d03
+  0x140d612b6  jmp      0x140d612dd   ; func 0x140d612dd size=0x1b0
+  0x140d612b8  cmp      r9b, 2
+  0x140d612bc  jne      0x140d612e5
+  0x140d612be  mov      r8d, 0x13
+  0x140d612c4  lea      rdx, [rip + 0x5a8cad]   ; [0x141309f78] 'wubinewtype_usr.dat'
+  0x140d612cb  lea      rcx, [rsp + 0x40]
+  0x140d612d0  call     0x1406f6910   ; func 0x1406f6910 size=0x87
+  0x140d612d5  mov      dword ptr [rsp + 0x60], 0x7d05
+  0x140d612dd  mov      dword ptr [rsp + 0x64], 0x134b10d
+  0x140d612e5  mov      dword ptr [rsp + 0x68], 0x10
+  0x140d612ed  mov      dword ptr [rsp + 0x6c], 1
+  0x140d612f5  mov      dword ptr [rsp + 0x70], 1
+  0x140d612fd  mov      dword ptr [rsp + 0x74], 0xc
+  0x140d61305  mov      dword ptr [rsp + 0x80], 0x1a
+  0x140d61310  mov      dword ptr [rsp + 0x78], 0x9c4
+  0x140d61318  mov      dword ptr [rsp + 0x7c], 0x2710
+  0x140d61320  mov      dword ptr [rsp + 0x84], 0x9c4
+  0x140d6132b  mov      dword ptr [rsp + 0x88], 0x9c4
+  0x140d61336  mov      qword ptr [rsp + 0x28], 0
+  0x140d6133f  mov      qword ptr [rsp + 0x20], rbp
+  0x140d61344  movzx    r9d, sil
+  0x140d61348  mov      r8, rdi
+  0x140d6134b  lea      rdx, [rsp + 0x40]
+  0x140d61350  mov      rcx, rbx
+  0x140d61353  call     0x140b28510   ; func 0x140b28510 size=0x3e8
+  0x140d61358  movzx    ebx, al
+  0x140d6135b  mov      rdx, qword ptr [rsp + 0x58]
+  0x140d61360  cmp      rdx, 0x10
+  0x140d61364  jb       0x140d61394
+  0x140d61366  inc      rdx
+  0x140d61369  mov      rcx, qword ptr [rsp + 0x40]
+  0x140d6136e  mov      rax, rcx
+  0x140d61371  cmp      rdx, 0x1000
+  0x140d61378  jb       0x140d6138f
+  0x140d6137a  add      rdx, 0x27
+  0x140d6137e  mov      rcx, qword ptr [rcx - 8]
+  0x140d61382  sub      rax, rcx
+  0x140d61385  add      rax, -8
+  0x140d61389  cmp      rax, 0x1f
+  0x140d6138d  ja       0x140d613ba
+  0x140d6138f  call     0x140e5ca7c
+  0x140d61394  movzx    eax, bl
+  0x140d61397  mov      rcx, qword ptr [rsp + 0x90]
+  0x140d6139f  xor      rcx, rsp
+  0x140d613a2  call     0x140e5d080   ; func 0x140e5d080 size=0x21
+  0x140d613a7  mov      rbx, qword ptr [rsp + 0xd8]
+  0x140d613af  add      rsp, 0xa0
+  0x140d613b6  pop      rdi
+  0x140d613b7  pop      rsi
+  0x140d613b8  pop      rbp
+  0x140d613b9  ret      
+  0x140d613ba  call     0x140e9ae6c   ; func 0x140e9ae6c size=0x2f
+  0x140d613bf  int3     

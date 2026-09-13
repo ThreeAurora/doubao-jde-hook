@@ -1,0 +1,94 @@
+######## verify2_0x140d5cc90  0x140d5cc90-0x140d5cddc ########
+  0x140d5cc90  mov      r11, rsp
+  0x140d5cc93  mov      qword ptr [r11 + 0x20], r9
+  0x140d5cc97  push     rdi
+  0x140d5cc98  sub      rsp, 0x70
+  0x140d5cc9c  mov      qword ptr [r11 - 0x48], 0xfffffffffffffffe
+  0x140d5cca4  mov      qword ptr [r11 + 8], rbx
+  0x140d5cca8  mov      qword ptr [r11 + 0x10], rsi
+  0x140d5ccac  mov      rdi, r9
+  0x140d5ccaf  movzx    eax, byte ptr [rsp + 0xa0]
+  0x140d5ccb7  test     al, al
+  0x140d5ccb9  jne      0x140d5cd39
+  0x140d5ccbb  mov      rax, qword ptr [r9]
+  0x140d5ccbe  mov      qword ptr [r11 - 0x40], rax
+  0x140d5ccc2  mov      rax, qword ptr [r9 + 8]
+  0x140d5ccc6  mov      qword ptr [r11 - 0x38], rax
+  0x140d5ccca  xor      eax, eax
+  0x140d5cccc  mov      qword ptr [r9], rax
+  0x140d5cccf  mov      qword ptr [r9 + 8], rax
+  0x140d5ccd3  lea      rax, [r11 - 0x40]
+  0x140d5ccd7  mov      qword ptr [r11 - 0x50], rax
+  0x140d5ccdb  mov      dword ptr [rsp + 0x20], 0x134b107
+  0x140d5cce3  mov      r9d, 0x7919
+  0x140d5cce9  call     0x140d58150   ; func 0x140d58150 size=0xbc
+  0x140d5ccee  mov      esi, eax
+  0x140d5ccf0  mov      rbx, qword ptr [rdi + 8]
+  0x140d5ccf4  test     rbx, rbx
+  0x140d5ccf7  je       0x140d5cd25
+  0x140d5ccf9  mov      edi, 0xffffffff
+  0x140d5ccfe  mov      edx, edi
+  0x140d5cd00  lock xadd dword ptr [rbx + 8], edx
+  0x140d5cd05  cmp      edx, 1
+  0x140d5cd08  jne      0x140d5cd25
+  0x140d5cd0a  mov      rdx, qword ptr [rbx]
+  0x140d5cd0d  mov      rcx, rbx
+  0x140d5cd10  call     qword ptr [rdx]
+  0x140d5cd12  lock xadd dword ptr [rbx + 0xc], edi
+  0x140d5cd17  cmp      edi, 1
+  0x140d5cd1a  jne      0x140d5cd25
+  0x140d5cd1c  mov      rax, qword ptr [rbx]
+  0x140d5cd1f  mov      rcx, rbx
+  0x140d5cd22  call     qword ptr [rax + 8]
+  0x140d5cd25  mov      eax, esi
+  0x140d5cd27  lea      r11, [rsp + 0x70]
+  0x140d5cd2c  mov      rbx, qword ptr [r11 + 0x10]
+  0x140d5cd30  mov      rsi, qword ptr [r11 + 0x18]
+  0x140d5cd34  mov      rsp, r11
+  0x140d5cd37  pop      rdi
+  0x140d5cd38  ret      
+  0x140d5cd39  cmp      al, 1
+  0x140d5cd3b  jne      0x140d5cd92
+  0x140d5cd3d  mov      rax, qword ptr [r9]
+  0x140d5cd40  mov      qword ptr [rsp + 0x48], rax
+  0x140d5cd45  mov      rax, qword ptr [r9 + 8]
+  0x140d5cd49  mov      qword ptr [rsp + 0x50], rax
+  0x140d5cd4e  xor      eax, eax
+  0x140d5cd50  mov      qword ptr [r9], rax
+  0x140d5cd53  mov      qword ptr [r9 + 8], rax
+  0x140d5cd57  lea      rax, [rsp + 0x48]
+  0x140d5cd5c  mov      r9d, 0x791a
+  0x140d5cd62  mov      qword ptr [rsp + 0x28], rax
+  0x140d5cd67  mov      dword ptr [rsp + 0x20], 0x134b10d
+  0x140d5cd6f  call     0x140d58150   ; func 0x140d58150 size=0xbc
+  0x140d5cd74  mov      ebx, eax
+  0x140d5cd76  mov      rcx, rdi
+  0x140d5cd79  call     0x140bcc730   ; func 0x140bcc730 size=0xf
+  0x140d5cd7e  mov      eax, ebx
+  0x140d5cd80  lea      r11, [rsp + 0x70]
+  0x140d5cd85  mov      rbx, qword ptr [r11 + 0x10]
+  0x140d5cd89  mov      rsi, qword ptr [r11 + 0x18]
+  0x140d5cd8d  mov      rsp, r11
+  0x140d5cd90  pop      rdi
+  0x140d5cd91  ret      
+  0x140d5cd92  cmp      al, 2
+  0x140d5cd94  jne      0x140d5cdbd
+  0x140d5cd96  mov      rax, qword ptr [r9]
+  0x140d5cd99  mov      qword ptr [rsp + 0x58], rax
+  0x140d5cd9e  mov      rax, qword ptr [r9 + 8]
+  0x140d5cda2  mov      qword ptr [rsp + 0x60], rax
+  0x140d5cda7  xor      eax, eax
+  0x140d5cda9  mov      qword ptr [r9], rax
+  0x140d5cdac  mov      qword ptr [r9 + 8], rax
+  0x140d5cdb0  lea      rax, [rsp + 0x58]
+  0x140d5cdb5  mov      r9d, 0x791b
+  0x140d5cdbb  jmp      0x140d5cd62   ; func 0x140d5cd62 size=0x14c
+  0x140d5cdbd  mov      rcx, rdi
+  0x140d5cdc0  call     0x140bcc730   ; func 0x140bcc730 size=0xf
+  0x140d5cdc5  mov      eax, 2
+  0x140d5cdca  lea      r11, [rsp + 0x70]
+  0x140d5cdcf  mov      rbx, qword ptr [r11 + 0x10]
+  0x140d5cdd3  mov      rsi, qword ptr [r11 + 0x18]
+  0x140d5cdd7  mov      rsp, r11
+  0x140d5cdda  pop      rdi
+  0x140d5cddb  ret      

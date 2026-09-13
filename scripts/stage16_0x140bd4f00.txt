@@ -1,0 +1,411 @@
+  0x140bd4f00  mov      qword ptr [rsp + 0x10], rbx
+  0x140bd4f05  mov      qword ptr [rsp + 0x18], rsi
+  0x140bd4f0a  mov      qword ptr [rsp + 0x20], rdi
+  0x140bd4f0f  push     rbp
+  0x140bd4f10  push     r12
+  0x140bd4f12  push     r13
+  0x140bd4f14  push     r14
+  0x140bd4f16  push     r15
+  0x140bd4f18  lea      rbp, [rsp - 0x70]
+  0x140bd4f1d  sub      rsp, 0x170
+  0x140bd4f24  mov      rax, qword ptr [rip + 0xa3835d]
+  0x140bd4f2b  xor      rax, rsp
+  0x140bd4f2e  mov      qword ptr [rbp + 0x60], rax
+  0x140bd4f32  lea      rax, [rcx + 0x40358]
+  0x140bd4f39  mov      rbx, rcx
+  0x140bd4f3c  mov      rcx, rax
+  0x140bd4f3f  mov      qword ptr [rbp - 0x60], rax
+  0x140bd4f43  call     0x140d62cf0   ; func 0x140d62cf0 size=0x72
+  0x140bd4f48  lea      r13, [rbx + 0x40390]
+  0x140bd4f4f  mov      rcx, r13
+  0x140bd4f52  call     0x140d62cf0   ; func 0x140d62cf0 size=0x72
+  0x140bd4f57  mov      eax, dword ptr [rbx + 0x40314]
+  0x140bd4f5d  mov      r8d, eax
+  0x140bd4f60  mov      edx, dword ptr [rbx + 0x40354]
+  0x140bd4f66  imul     r8d, edx
+  0x140bd4f6a  mov      dword ptr [rbp - 0x80], r8d
+  0x140bd4f6e  lea      r9d, [rax + r8]
+  0x140bd4f72  mov      dword ptr [rbp - 0x7c], r9d
+  0x140bd4f76  test     edx, edx
+  0x140bd4f78  je       0x140bd4f91
+  0x140bd4f7a  mov      rax, qword ptr [rbx + 0x40648]
+  0x140bd4f81  cmp      qword ptr [rbx + 0x40640], rax
+  0x140bd4f88  jne      0x140bd4f91
+  0x140bd4f8a  xor      al, al
+  0x140bd4f8c  mov      ecx, r9d
+  0x140bd4f8f  jmp      0x140bd4fa1   ; func 0x140bd4fa1 size=0x6ad
+  0x140bd4f91  mov      edx, 5
+  0x140bd4f96  mov      ecx, r9d
+  0x140bd4f99  cmp      r9d, edx
+  0x140bd4f9c  mov      al, 1
+  0x140bd4f9e  cmovb    ecx, edx
+  0x140bd4fa1  xor      r15d, r15d
+  0x140bd4fa4  mov      dword ptr [rsp + 0x78], ecx
+  0x140bd4fa8  test     al, al
+  0x140bd4faa  mov      edi, r8d
+  0x140bd4fad  cmovne   edi, r15d
+  0x140bd4fb1  mov      dword ptr [rsp + 0x7c], edi
+  0x140bd4fb5  mov      dword ptr [rbx + 0x403c8], edi
+  0x140bd4fbb  cmp      byte ptr [rbx + 0x40528], r15b
+  0x140bd4fc2  jne      0x140bd50b2
+  0x140bd4fc8  mov      r12, qword ptr [rbx + 0x40340]
+  0x140bd4fcf  mov      rsi, qword ptr [rbx + 0x40338]
+  0x140bd4fd6  mov      rax, r12
+  0x140bd4fd9  sub      rax, rsi
+  0x140bd4fdc  mov      qword ptr [rbp - 0x50], r12
+  0x140bd4fe0  sar      rax, 3
+  0x140bd4fe4  cmp      rax, rcx
+  0x140bd4fe7  ja       0x140bd500a
+  0x140bd4fe9  mov      r8, r12
+  0x140bd4fec  lea      r9, [rip + 0x1708fd]
+  0x140bd4ff3  sub      r8, rsi
+  0x140bd4ff6  mov      rdx, r12
+  0x140bd4ff9  sar      r8, 3
+  0x140bd4ffd  mov      rcx, rsi
+  0x140bd5000  call     0x140bcb420   ; func 0x140bcb420 size=0xc3
+  0x140bd5005  jmp      0x140bd50b2   ; func 0x140bd50b2 size=0x6ad
+  0x140bd500a  lea      r13, [rsi + rcx*8]
+  0x140bd500e  cmp      rsi, r13
+  0x140bd5011  je       0x140bd50ab
+  0x140bd5017  lea      r8, [rip + 0x1708d2]
+  0x140bd501e  mov      rdx, r13
+  0x140bd5021  mov      rcx, rsi
+  0x140bd5024  call     0x140bcae70   ; func 0x140bcae70 size=0x2a
+  0x140bd5029  sub      r12, r13
+  0x140bd502c  mov      rax, r15
+  0x140bd502f  add      r12, 7
+  0x140bd5033  mov      r14, r13
+  0x140bd5036  shr      r12, 3
+  0x140bd503a  cmp      r13, qword ptr [rbp - 0x50]
+  0x140bd503e  cmova    r12, rax
+  0x140bd5042  test     r12, r12
+  0x140bd5045  je       0x140bd5099
+  0x140bd5047  lea      rdi, [rip + 0x1708a2]
+  0x140bd504e  nop      
+  0x140bd5050  mov      rdx, qword ptr [rsi]
+  0x140bd5053  mov      rcx, qword ptr [r14]
+  0x140bd5056  call     0x140d458f0
+  0x140bd505b  test     al, al
+  0x140bd505d  je       0x140bd5089
+  0x140bd505f  mov      rax, qword ptr [r14]
+  0x140bd5062  lea      r9, [rbp - 0x50]
+  0x140bd5066  mov      qword ptr [rbp - 0x50], rax
+  0x140bd506a  mov      r8, r13
+  0x140bd506d  mov      rax, qword ptr [rsi]
+  0x140bd5070  sub      r8, rsi
+  0x140bd5073  sar      r8, 3
+  0x140bd5077  xor      edx, edx
+  0x140bd5079  mov      rcx, rsi
+  0x140bd507c  mov      qword ptr [r14], rax
+  0x140bd507f  mov      qword ptr [rsp + 0x20], rdi
+  0x140bd5084  call     0x140bcb240   ; func 0x140bcb240 size=0xe2
+  0x140bd5089  add      r14, 8
+  0x140bd508d  inc      r15
+  0x140bd5090  cmp      r15, r12
+  0x140bd5093  jb       0x140bd5050
+  0x140bd5095  mov      edi, dword ptr [rsp + 0x7c]
+  0x140bd5099  lea      r8, [rip + 0x170850]
+  0x140bd50a0  mov      rdx, r13
+  0x140bd50a3  mov      rcx, rsi
+  0x140bd50a6  call     0x140bcb390   ; func 0x140bcb390 size=0x20
+  0x140bd50ab  lea      r13, [rbx + 0x40390]
+  0x140bd50b2  call     0x140be7820
+  0x140bd50b7  movzx    r15d, byte ptr [rax + 4]
+  0x140bd50bc  mov      byte ptr [rsp + 0x74], r15b
+  0x140bd50c1  mov      byte ptr [rsp + 0x72], r15b
+  0x140bd50c6  call     0x140be7820
+  0x140bd50cb  mov      rcx, qword ptr [rbx + 0x40340]
+  0x140bd50d2  sub      rcx, qword ptr [rbx + 0x40338]
+  0x140bd50d9  mov      rdx, qword ptr [rbx + 0x40648]
+  0x140bd50e0  movzx    r12d, byte ptr [rax + 5]
+  0x140bd50e5  sar      rcx, 3
+  0x140bd50e9  mov      r14d, edi
+  0x140bd50ec  mov      byte ptr [rsp + 0x70], r12b
+  0x140bd50f1  mov      byte ptr [rsp + 0x71], r12b
+  0x140bd50f6  cmp      r14, rcx
+  0x140bd50f9  jae      0x140bd511b
+  0x140bd50fb  mov      esi, dword ptr [rsp + 0x78]
+  0x140bd50ff  cmp      rcx, rsi
+  0x140bd5102  mov      eax, esi
+  0x140bd5104  cmovb    rax, rcx
+  0x140bd5108  sub      rdx, qword ptr [rbx + 0x40640]
+  0x140bd510f  sar      rdx, 3
+  0x140bd5113  sub      rdx, r14
+  0x140bd5116  add      rdx, rax
+  0x140bd5119  jmp      0x140bd512a   ; func 0x140bd512a size=0x6ad
+  0x140bd511b  sub      rdx, qword ptr [rbx + 0x40640]
+  0x140bd5122  mov      esi, dword ptr [rsp + 0x78]
+  0x140bd5126  sar      rdx, 3
+  0x140bd512a  mov      rcx, r13
+  0x140bd512d  call     0x140d635b0   ; func 0x140d635b0 size=0x5e
+  0x140bd5132  cmp      edi, esi
+  0x140bd5134  jae      0x140bd5326
+  0x140bd513a  lea      r14, [r14*8]
+  0x140bd5142  mov      rdx, qword ptr [rbx + 0x40338]
+  0x140bd5149  mov      rcx, qword ptr [rbx + 0x40340]
+  0x140bd5150  sub      rcx, rdx
+  0x140bd5153  mov      eax, edi
+  0x140bd5155  sar      rcx, 3
+  0x140bd5159  cmp      rax, rcx
+  0x140bd515c  jae      0x140bd531f
+  0x140bd5162  mov      rcx, qword ptr [rdx + r14]
+  0x140bd5166  lea      rsi, [rdx + r14]
+  0x140bd516a  test     rcx, rcx
+  0x140bd516d  je       0x140bd530f
+  0x140bd5173  movzx    eax, byte ptr [rcx + 0x50]
+  0x140bd5177  cmp      al, 1
+  0x140bd5179  je       0x140bd517f
+  0x140bd517b  cmp      al, 8
+  0x140bd517d  jne      0x140bd519c
+  0x140bd517f  mov      edx, dword ptr [rcx + 0xb4]
+  0x140bd5185  cmp      edx, -1
+  0x140bd5188  je       0x140bd519c
+  0x140bd518a  cmp      qword ptr [rcx], 0
+  0x140bd518e  jne      0x140bd519c
+  0x140bd5190  mov      rax, rcx
+  0x140bd5193  lea      r8, [rbx + 0x1b8]
+  0x140bd519a  jmp      0x140bd51b5   ; func 0x140bd51b5 size=0x6ad
+  0x140bd519c  mov      rdx, rcx
+  0x140bd519f  mov      rcx, rbx
+  0x140bd51a2  call     0x140bd1d10
+  0x140bd51a7  mov      rcx, rax
+  0x140bd51aa  mov      edx, 0xffffffff
+  0x140bd51af  mov      rax, qword ptr [rsi]
+  0x140bd51b2  xor      r8d, r8d
+  0x140bd51b5  movzx    r11d, byte ptr [rax + 0x50]
+  0x140bd51ba  lea      r10, [rax + 0x60]
+  0x140bd51be  movzx    r15d, byte ptr [rax + 0x58]
+  0x140bd51c3  lea      r13, [rax + 0xb2]
+  0x140bd51ca  mov      qword ptr [rbp - 0x68], r10
+  0x140bd51ce  lea      r9, [rax + 0xb0]
+  0x140bd51d5  mov      r10, qword ptr [rbx + 0x403a0]
+  0x140bd51dc  lea      r12, [rbx + 0x40318]
+  0x140bd51e3  add      rax, 0x40
+  0x140bd51e7  mov      dword ptr [rsp + 0x7c], edx
+  0x140bd51eb  mov      qword ptr [rbp - 0x40], r8
+  0x140bd51ef  mov      qword ptr [rbp - 0x78], r11
+  0x140bd51f3  mov      byte ptr [rsp + 0x73], r15b
+  0x140bd51f8  mov      qword ptr [rbp - 0x70], r12
+  0x140bd51fc  mov      qword ptr [rbp - 0x50], rax
+  0x140bd5200  cmp      qword ptr [rbx + 0x403a8], r10
+  0x140bd5207  je       0x140bd5278
+  0x140bd5209  movzx    eax, byte ptr [rsp + 0x70]
+  0x140bd520e  mov      dword ptr [rsp + 0x60], edx
+  0x140bd5212  mov      rdx, r12
+  0x140bd5215  mov      qword ptr [rsp + 0x58], r8
+  0x140bd521a  mov      r8, rcx
+  0x140bd521d  mov      byte ptr [rsp + 0x50], al
+  0x140bd5221  mov      rcx, r10
+  0x140bd5224  movzx    eax, byte ptr [rsp + 0x74]
+  0x140bd5229  mov      byte ptr [rsp + 0x48], al
+  0x140bd522d  movzx    eax, word ptr [r13]
+  0x140bd5232  mov      word ptr [rsp + 0x40], ax
+  0x140bd5237  movzx    eax, word ptr [r9]
+  0x140bd523b  mov      r9, qword ptr [rbp - 0x50]
+  0x140bd523f  mov      word ptr [rsp + 0x38], ax
+  0x140bd5244  mov      rax, qword ptr [rbp - 0x68]
+  0x140bd5248  mov      qword ptr [rsp + 0x30], rax
+  0x140bd524d  mov      qword ptr [rsp + 0x28], r11
+  0x140bd5252  mov      byte ptr [rsp + 0x20], r15b
+  0x140bd5257  call     0x140d44620   ; func 0x140d44620 size=0x145
+  0x140bd525c  add      qword ptr [rbx + 0x403a0], 0x150
+  0x140bd5267  movzx    r15d, byte ptr [rsp + 0x74]
+  0x140bd526d  movzx    r12d, byte ptr [rsp + 0x70]
+  0x140bd5273  jmp      0x140bd52fa   ; func 0x140bd52fa size=0x6ad
+  0x140bd5278  lea      rax, [rsp + 0x7c]
+  0x140bd527d  mov      rdx, r10
+  0x140bd5280  mov      qword ptr [rsp + 0x68], rax
+  0x140bd5285  lea      r8, [rbp - 0x70]
+  0x140bd5289  lea      rax, [rbp - 0x40]
+  0x140bd528d  mov      qword ptr [rsp + 0x60], rax
+  0x140bd5292  lea      rax, [rsp + 0x71]
+  0x140bd5297  mov      qword ptr [rsp + 0x58], rax
+  0x140bd529c  lea      rax, [rsp + 0x72]
+  0x140bd52a1  mov      qword ptr [rsp + 0x50], rax
+  0x140bd52a6  mov      rax, qword ptr [rbp - 0x68]
+  0x140bd52aa  mov      qword ptr [rsp + 0x48], r13
+  0x140bd52af  mov      qword ptr [rsp + 0x40], r9
+  0x140bd52b4  mov      r9, rcx
+  0x140bd52b7  mov      qword ptr [rsp + 0x38], rax
+  0x140bd52bc  lea      rcx, [rbx + 0x40398]
+  0x140bd52c3  lea      rax, [rbp - 0x78]
+  0x140bd52c7  mov      qword ptr [rsp + 0x30], rax
+  0x140bd52cc  lea      rax, [rsp + 0x73]
+  0x140bd52d1  mov      qword ptr [rsp + 0x28], rax
+  0x140bd52d6  mov      rax, qword ptr [rbp - 0x50]
+  0x140bd52da  mov      qword ptr [rsp + 0x20], rax
+  0x140bd52df  call     0x140bca880   ; func 0x140bca880 size=0x219
+  0x140bd52e4  movzx    r15d, byte ptr [rsp + 0x72]
+  0x140bd52ea  movzx    r12d, byte ptr [rsp + 0x71]
+  0x140bd52f0  mov      byte ptr [rsp + 0x74], r15b
+  0x140bd52f5  mov      byte ptr [rsp + 0x70], r12b
+  0x140bd52fa  mov      rax, qword ptr [rbx + 0x403a0]
+  0x140bd5301  sub      rax, 0x150
+  0x140bd5307  je       0x140bd530f
+  0x140bd5309  mov      dword ptr [rax + 0x148], edi
+  0x140bd530f  inc      edi
+  0x140bd5311  add      r14, 8
+  0x140bd5315  cmp      edi, dword ptr [rsp + 0x78]
+  0x140bd5319  jb       0x140bd5142
+  0x140bd531f  lea      r13, [rbx + 0x40390]
+  0x140bd5326  mov      rax, qword ptr [rbx + 0x40648]
+  0x140bd532d  cmp      qword ptr [rbx + 0x40640], rax
+  0x140bd5334  je       0x140bd5346
+  0x140bd5336  movzx    r8d, r12b
+  0x140bd533a  movzx    edx, r15b
+  0x140bd533e  mov      rcx, rbx
+  0x140bd5341  call     0x140bd4c20   ; func 0x140bd4c20 size=0x2dc
+  0x140bd5346  mov      rax, qword ptr [r13]
+  0x140bd534a  mov      rcx, r13
+  0x140bd534d  call     qword ptr [rax + 8]
+  0x140bd5350  xor      r14d, r14d
+  0x140bd5353  test     eax, eax
+  0x140bd5355  jne      0x140bd551c
+  0x140bd535b  lea      rdi, [rbx + 0x40318]
+  0x140bd5362  mov      qword ptr [rbp - 0x70], r14
+  0x140bd5366  mov      rsi, qword ptr [rdi + 0x10]
+  0x140bd536a  mov      r9d, 0x20
+  0x140bd5370  mov      word ptr [rsp + 0x74], r9w
+  0x140bd5376  xorps    xmm0, xmm0
+  0x140bd5379  mov      word ptr [rsp + 0x78], r9w
+  0x140bd537f  xorps    xmm1, xmm1
+  0x140bd5382  mov      qword ptr [rbp - 0x28], r14
+  0x140bd5386  movdqa   xmmword ptr [rbp - 0x20], xmm0
+  0x140bd538b  movdqa   xmmword ptr [rbp - 0x10], xmm1
+  0x140bd5390  movdqa   xmmword ptr [rbp], xmm0
+  0x140bd5395  mov      qword ptr [rbp + 0x10], r14
+  0x140bd5399  mov      byte ptr [rsp + 0x73], r14b
+  0x140bd539e  mov      byte ptr [rsp + 0x70], 0x2f
+  0x140bd53a3  mov      qword ptr [rbp - 0x78], rdi
+  0x140bd53a7  mov      qword ptr [rbp - 0x30], r14
+  0x140bd53ab  cmp      rsi, 4
+  0x140bd53af  jbe      0x140bd53bb
+  0x140bd53b1  mov      qword ptr [rbp - 0x38], r14
+  0x140bd53b5  mov      qword ptr [rbp - 0x40], r14
+  0x140bd53b9  jmp      0x140bd53e7   ; func 0x140bd53e7 size=0x6ad
+  0x140bd53bb  cmp      qword ptr [rdi + 0x18], 0x10
+  0x140bd53c0  mov      rdx, rdi
+  0x140bd53c3  mov      qword ptr [rbp - 0x50], rsi
+  0x140bd53c7  jb       0x140bd53cc
+  0x140bd53c9  mov      rdx, qword ptr [rdi]
+  0x140bd53cc  mov      r8, rsi
+  0x140bd53cf  lea      rcx, [rbp - 0x48]
+  0x140bd53d3  call     0x140e8db60   ; func 0x140e8db60 size=0x425
+  0x140bd53d8  movaps   xmm0, xmmword ptr [rbp - 0x50]
+  0x140bd53dc  mov      r9d, 0x20
+  0x140bd53e2  movdqa   xmmword ptr [rbp - 0x40], xmm0
+  0x140bd53e7  mov      rdx, r14
+  0x140bd53ea  mov      qword ptr [rbp + 0x20], rdx
+  0x140bd53ee  cmp      rsi, 0x1c
+  0x140bd53f2  ja       0x140bd55a7
+  0x140bd53f8  mov      r8, qword ptr [rdi + 0x18]
+  0x140bd53fc  mov      rax, rdi
+  0x140bd53ff  cmp      r8, 0x10
+  0x140bd5403  jb       0x140bd5410
+  0x140bd5405  mov      rax, qword ptr [rdi]
+  0x140bd5408  nop      dword ptr [rax + rax]
+  0x140bd5410  mov      rcx, rdi
+  0x140bd5413  cmp      r8, 0x10
+  0x140bd5417  jb       0x140bd541c
+  0x140bd5419  mov      rcx, qword ptr [rdi]
+  0x140bd541c  add      rcx, rsi
+  0x140bd541f  cmp      rax, rcx
+  0x140bd5422  je       0x140bd543c
+  0x140bd5424  movsx    ecx, byte ptr [rax]
+  0x140bd5427  mov      word ptr [rbp + rdx*2 + 0x28], cx
+  0x140bd542c  mov      rdx, qword ptr [rbp + 0x20]
+  0x140bd5430  inc      rdx
+  0x140bd5433  mov      qword ptr [rbp + 0x20], rdx
+  0x140bd5437  inc      rax
+  0x140bd543a  jmp      0x140bd5410   ; func 0x140bd5410 size=0x6ad
+  0x140bd543c  mov      rax, qword ptr [rbx + 0x403a0]
+  0x140bd5443  cmp      qword ptr [rbx + 0x403a8], rax
+  0x140bd544a  je       0x140bd54a2
+  0x140bd544c  mov      dword ptr [rsp + 0x60], 0xffffffff
+  0x140bd5454  lea      rcx, [rbp - 0x30]
+  0x140bd5458  mov      qword ptr [rsp + 0x58], r14
+  0x140bd545d  lea      r8, [rbp + 0x20]
+  0x140bd5461  mov      byte ptr [rsp + 0x50], r12b
+  0x140bd5466  mov      rdx, rdi
+  0x140bd5469  mov      byte ptr [rsp + 0x48], r15b
+  0x140bd546e  mov      word ptr [rsp + 0x40], r9w
+  0x140bd5474  mov      word ptr [rsp + 0x38], r9w
+  0x140bd547a  lea      r9, [rbp - 0x40]
+  0x140bd547e  mov      qword ptr [rsp + 0x30], rcx
+  0x140bd5483  mov      rcx, rax
+  0x140bd5486  mov      qword ptr [rsp + 0x28], r14
+  0x140bd548b  mov      byte ptr [rsp + 0x20], 0x2f
+  0x140bd5490  call     0x140d44620   ; func 0x140d44620 size=0x145
+  0x140bd5495  add      qword ptr [rbx + 0x403a0], 0x150
+  0x140bd54a0  jmp      0x140bd551c   ; func 0x140bd551c size=0x6ad
+  0x140bd54a2  lea      rcx, [rip + 0x67f18f]
+  0x140bd54a9  mov      rdx, rax
+  0x140bd54ac  mov      qword ptr [rsp + 0x68], rcx
+  0x140bd54b1  lea      r9, [rbp + 0x20]
+  0x140bd54b5  lea      rcx, [rbp - 0x70]
+  0x140bd54b9  mov      qword ptr [rsp + 0x60], rcx
+  0x140bd54be  lea      r8, [rbp - 0x78]
+  0x140bd54c2  lea      rcx, [rsp + 0x71]
+  0x140bd54c7  mov      qword ptr [rsp + 0x58], rcx
+  0x140bd54cc  lea      rcx, [rsp + 0x72]
+  0x140bd54d1  mov      qword ptr [rsp + 0x50], rcx
+  0x140bd54d6  lea      rcx, [rsp + 0x74]
+  0x140bd54db  mov      qword ptr [rsp + 0x48], rcx
+  0x140bd54e0  lea      rcx, [rsp + 0x78]
+  0x140bd54e5  mov      qword ptr [rsp + 0x40], rcx
+  0x140bd54ea  lea      rcx, [rbp - 0x30]
+  0x140bd54ee  mov      qword ptr [rsp + 0x38], rcx
+  0x140bd54f3  lea      rcx, [rsp + 0x73]
+  0x140bd54f8  mov      qword ptr [rsp + 0x30], rcx
+  0x140bd54fd  lea      rcx, [rsp + 0x70]
+  0x140bd5502  mov      qword ptr [rsp + 0x28], rcx
+  0x140bd5507  lea      rcx, [rbp - 0x40]
+  0x140bd550b  mov      qword ptr [rsp + 0x20], rcx
+  0x140bd5510  lea      rcx, [rbx + 0x40398]
+  0x140bd5517  call     0x140bcaaa0   ; func 0x140bcaaa0 size=0x228
+  0x140bd551c  mov      rax, qword ptr [r13]
+  0x140bd5520  mov      rcx, r13
+  0x140bd5523  call     qword ptr [rax + 8]
+  0x140bd5526  mov      ecx, dword ptr [rbx + 0x403c8]
+  0x140bd552c  mov      edi, r14d
+  0x140bd552f  mov      ebx, dword ptr [rbp - 0x80]
+  0x140bd5532  sub      ebx, ecx
+  0x140bd5534  mov      edx, eax
+  0x140bd5536  cmp      dword ptr [rbp - 0x80], ecx
+  0x140bd5539  mov      eax, dword ptr [rbp - 0x7c]
+  0x140bd553c  cmovb    ebx, r14d
+  0x140bd5540  sub      eax, ecx
+  0x140bd5542  cmp      dword ptr [rbp - 0x7c], ecx
+  0x140bd5545  mov      ecx, ebx
+  0x140bd5547  cmovae   edi, eax
+  0x140bd554a  cmp      rcx, rdx
+  0x140bd554d  jae      0x140bd555c
+  0x140bd554f  mov      eax, edi
+  0x140bd5551  cmp      rdx, rax
+  0x140bd5554  cmovae   edx, eax
+  0x140bd5557  sub      rdx, rcx
+  0x140bd555a  jmp      0x140bd555f   ; func 0x140bd555f size=0x6ad
+  0x140bd555c  mov      rdx, r14
+  0x140bd555f  mov      rcx, qword ptr [rbp - 0x60]
+  0x140bd5563  call     0x140d63610   ; func 0x140d63610 size=0x3b
+  0x140bd5568  mov      rcx, qword ptr [rbp - 0x60]
+  0x140bd556c  mov      r9d, edi
+  0x140bd556f  mov      r8d, ebx
+  0x140bd5572  mov      rdx, r13
+  0x140bd5575  call     0x140d63050   ; func 0x140d63050 size=0x32
+  0x140bd557a  mov      rcx, qword ptr [rbp + 0x60]
+  0x140bd557e  xor      rcx, rsp
+  0x140bd5581  call     0x140e5d080   ; func 0x140e5d080 size=0x21
+  0x140bd5586  lea      r11, [rsp + 0x170]
+  0x140bd558e  mov      rbx, qword ptr [r11 + 0x38]
+  0x140bd5592  mov      rsi, qword ptr [r11 + 0x40]
+  0x140bd5596  mov      rdi, qword ptr [r11 + 0x48]
+  0x140bd559a  mov      rsp, r11
+  0x140bd559d  pop      r15
+  0x140bd559f  pop      r14
+  0x140bd55a1  pop      r13
+  0x140bd55a3  pop      r12
+  0x140bd55a5  pop      rbp
+  0x140bd55a6  ret      
+  0x140bd55a7  call     0x140ee2b88   ; func 0x140ee2b88 size=0x56
+  0x140bd55ac  int3     
