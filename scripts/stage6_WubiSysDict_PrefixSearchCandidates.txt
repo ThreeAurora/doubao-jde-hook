@@ -1,0 +1,44 @@
+######## WubiSysDict::PrefixSearchCandidates  0x140d5d070-0x140d5d144 ########
+  0x140d5d070  push     rbp
+  0x140d5d072  push     r14
+  0x140d5d074  push     r15
+  0x140d5d076  sub      rsp, 0x90
+  0x140d5d07d  mov      rax, qword ptr [rip + 0x8b0204]   ; [0x14160d288 .data] 32 a2 df 2d 99 2b 00 00 75 98 00 00
+  0x140d5d084  xor      rax, rsp
+  0x140d5d087  mov      qword ptr [rsp + 0x60], rax
+  0x140d5d08c  cmp      byte ptr [rcx], 0
+  0x140d5d08f  mov      r15, r8
+  0x140d5d092  mov      r14, rdx
+  0x140d5d095  mov      rbp, rcx
+  0x140d5d098  jne      0x140d5d0e9
+  0x140d5d09a  lea      rax, [rip + 0x5acb17]   ; [0x141309bb8 .rdata] 'WubiSysDict::PrefixSearchCandidates is not loaded'
+  0x140d5d0a1  mov      qword ptr [rsp + 0x48], 0x31
+  0x140d5d0aa  mov      qword ptr [rsp + 0x40], rax
+  0x140d5d0af  lea      r8, [rip + 0x5acb3a]   ; [0x141309bf0 .rdata] 'oime_engine::wubi::WubiSysDict::PrefixSearchCandidates'
+  0x140d5d0b6  movaps   xmm0, xmmword ptr [rsp + 0x40]
+  0x140d5d0bb  lea      rax, [rsp + 0x50]
+  0x140d5d0c0  mov      r9d, 3
+  0x140d5d0c6  movdqa   xmmword ptr [rsp + 0x50], xmm0
+  0x140d5d0cc  mov      edx, 0x91
+  0x140d5d0d1  mov      qword ptr [rsp + 0x20], rax
+  0x140d5d0d6  lea      rcx, [rip + 0x5aca83]   ; [0x141309b60 .rdata] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\dict\\sys'
+  0x140d5d0dd  call     0x140aef480   ; func 0x140aef480 size=0x18b
+  0x140d5d0e2  xor      al, al
+  0x140d5d0e4  jmp      0x140d5d259   ; func 0x140d5d259 size=0x1a
+  0x140d5d0e9  cmp      qword ptr [rcx + 0x70], 0
+  0x140d5d0ee  jne      0x140d5d13f
+  0x140d5d0f0  lea      rax, [rip + 0x5acb31]   ; [0x141309c28 .rdata] 'WubiSysDict::PrefixSearchCandidates pinyin sys dict is not set'
+  0x140d5d0f7  mov      qword ptr [rsp + 0x48], 0x3e
+  0x140d5d100  mov      qword ptr [rsp + 0x40], rax
+  0x140d5d105  lea      r8, [rip + 0x5acae4]   ; [0x141309bf0 .rdata] 'oime_engine::wubi::WubiSysDict::PrefixSearchCandidates'
+  0x140d5d10c  movaps   xmm0, xmmword ptr [rsp + 0x40]
+  0x140d5d111  lea      rax, [rsp + 0x50]
+  0x140d5d116  mov      r9d, 3
+  0x140d5d11c  movdqa   xmmword ptr [rsp + 0x50], xmm0
+  0x140d5d122  mov      edx, 0x95
+  0x140d5d127  mov      qword ptr [rsp + 0x20], rax
+  0x140d5d12c  lea      rcx, [rip + 0x5aca2d]   ; [0x141309b60 .rdata] 'C:\\Workfolder\\oime\\obric-ime4\\engine_new\\oime_engine\\src\\wubi\\dict\\sys'
+  0x140d5d133  call     0x140aef480   ; func 0x140aef480 size=0x18b
+  0x140d5d138  xor      al, al
+  0x140d5d13a  jmp      0x140d5d259   ; func 0x140d5d259 size=0x1a
+  0x140d5d13f  cmp      qword ptr [rdx + 0x10], 4

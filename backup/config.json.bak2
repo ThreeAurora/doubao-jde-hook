@@ -1,0 +1,82 @@
+{
+   "_meta" : {
+      "createdBy" : "ImeService",
+      "updatedAtUtc" : "2026-09-13T01:55:44Z"
+   },
+   "app" : {
+      "hasCompletedOnboarding" : true,
+      "lastOpenedTab" : "voice"
+   },
+   "appearance" : {
+      "fontLevel" : 3,
+      "showStatus" : true
+   },
+   "keyboard" : {
+      "defaultChinese" : true,
+      "defaultFullShape" : false,
+      "defaultTraditional" : false,
+      "enableCloudCandidate" : true,
+      "enableCorrect" : true,
+      "enableEmoji" : true,
+      "enableEnglishMode" : false,
+      "enableFullHalfHotkey" : false,
+      "enableFuzzy" : false,
+      "enableInlinePreedit" : true,
+      "enableJianfanHotkey" : false,
+      "enableKaomoji" : true,
+      "enablePuncDirectAfterDigit" : true,
+      "enablePunctuationHotkey" : false,
+      "enableSmartFuzzy" : true,
+      "enableWubiFifthCodeAutoCommit" : false,
+      "enableWubiPinyinMix" : true,
+      "fuzzyFlags" : 455,
+      "fuzzyFlagsMark" : true,
+      "keyboardType" : "pinyin",
+      "keyboardType_v3" : "shuangpin",
+      "languageSwitchKey" : "shift",
+      "showWubiCandidateHint" : false,
+      "shuangpinScheme" : "ms",
+      "shuangpinScheme_v3" : "xiaohe",
+      "turnPageKeys" : [ "minus_equal" ],
+      "useCtrl" : false,
+      "useShift" : true,
+      "useSlashToDunhao" : true,
+      "wubiScheme" : "86"
+   },
+   "schemaVersion" : 7,
+   "status_bar" : {
+      "enabled" : false,
+      "monitor_positions" : {
+         "\\\\.\\DISPLAY1" : {
+            "x" : 1764,
+            "y" : 995
+         }
+      },
+      "pos_x" : 1764,
+      "pos_y" : 995
+   },
+   "update" : {
+      "automaticUpdateEnabled" : true
+   },
+   "voice" : {
+      "conflictDialogDontRemind" : false,
+      "enableGlobalVoiceShortcut" : false,
+      "enableSpaceBetweenZhAndNum" : false,
+      "enableVoiceShortcut" : true,
+      "handsFreeTipDid" : "4263242297528857",
+      "handsFreeTipShownCount" : 3,
+      "hasShortcutConflict" : false,
+      "punctuationPostProcessMode" : "keep_all",
+      "selectedMicrophoneId" : "",
+      "voiceLongPressShortcut" : {
+         "keyCode" : 0,
+         "modifierFlags" : 16650
+      },
+      "voiceLongPressShortcutMode" : null,
+      "voiceShortcut" : {
+         "keyCode" : 0,
+         "modifierFlags" : 16650
+      },
+      "voiceShortcutMode" : null
+   }
+}

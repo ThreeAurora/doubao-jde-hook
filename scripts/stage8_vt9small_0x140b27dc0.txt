@@ -1,0 +1,15 @@
+######## vt9small_0x140b27dc0  0x140b27dc0-0x140b27dfd ########
+  0x140b27dc0  push     r14
+  0x140b27dc2  push     r15
+  0x140b27dc4  sub      rsp, 0x28
+  0x140b27dc8  cmp      byte ptr [rcx + 8], 0
+  0x140b27dcc  mov      r14, rdx
+  0x140b27dcf  je       0x140b27e84
+  0x140b27dd5  mov      rdx, qword ptr [rcx + 0x88]
+  0x140b27ddc  cmp      r8d, dword ptr [rdx + 0x24]
+  0x140b27de0  jae      0x140b27e84
+  0x140b27de6  mov      r15d, dword ptr [rdx + 0x38]
+  0x140b27dea  test     r15d, r15d
+  0x140b27ded  je       0x140b27e84
+  0x140b27df3  mov      rax, qword ptr [rcx + 0x98]
+  0x140b27dfa  mov      r8d, r8d

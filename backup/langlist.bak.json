@@ -1,0 +1,29 @@
+﻿[
+    {
+        "LanguageTag":  "zh-Hans-CN",
+        "Autonym":  "中文(中华人民共和国)",
+        "EnglishName":  "Chinese",
+        "LocalizedName":  "中文(简体，中国)",
+        "ScriptName":  "中文(简体)",
+        "InputMethodTips":  [
+                                "0804:{6573078D-A793-4CD9-A6E6-0FFB01F35262}{CE7B668C-8260-4496-AEE0-5305D3FB8E0E}",
+                                "0804:{28DD9C8E-11D7-4817-9689-1B9B6BAC3FCC}{28DD9C8E-11D7-4817-9689-1B9B6BAC3FCC}",
+                                "0804:{4D824442-6D2F-4C04-B6FC-992F15E2C281}{9C1F27B4-5AD3-4E18-BB60-7A4C8F2D9E51}",
+                                "0804:{9D2B2E2B-3C93-4D2F-9D35-6EEB85F0D2B0}{2B4D4B3A-4D4F-4C0A-8E66-7F771A2B9C10}"
+                            ],
+        "Spellchecking":  true,
+        "Handwriting":  true
+    },
+    {
+        "LanguageTag":  "en-US",
+        "Autonym":  "English (United States)",
+        "EnglishName":  "English",
+        "LocalizedName":  "英语(美国)",
+        "ScriptName":  "拉丁文",
+        "InputMethodTips":  [
+                                "0409:00000409"
+                            ],
+        "Spellchecking":  true,
+        "Handwriting":  false
+    }
+]

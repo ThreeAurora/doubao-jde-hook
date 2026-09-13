@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+stage1_result.json
+stage2_result.json

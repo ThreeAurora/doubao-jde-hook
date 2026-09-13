@@ -1,0 +1,11 @@
+######## cb2_0x140fd3b00  0x140fd3b00-0x140fd3b2c ########
+  0x140fd3b00  sub      rsp, 0x28
+  0x140fd3b04  mov      rcx, qword ptr [rip + 0x6593ad]   ; [0x14162ceb8] 90 7b 02 00 3c 7c 02 00 b0 97 43 01
+  0x140fd3b0b  test     rcx, rcx
+  0x140fd3b0e  je       0x140fd3b5a
+  0x140fd3b10  mov      rdx, qword ptr [rip + 0x6593b1]   ; [0x14162cec8] 85 7c 02 00 cc 97 43 01 90 7c 02 00
+  0x140fd3b17  mov      rax, rcx
+  0x140fd3b1a  sub      rdx, rcx
+  0x140fd3b1d  and      rdx, 0xfffffffffffffff8
+  0x140fd3b21  cmp      rdx, 0x1000
+  0x140fd3b28  jb       0x140fd3b3f
