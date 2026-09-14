@@ -101,6 +101,72 @@ COMMIT_POST_DELAY = 0.03      # 粘贴后的观察间隔
 # 才有一次命中，所以平时零延迟，只在最快的那种连打里才垫一下，换正确性。
 CLIP_SETTLE = 0.12            # 两次粘贴最小间隔：保证上一次 Ctrl+V 已被目标读走
 CLIP_RESTORE_DELAY = 2.5      # 最后一次粘贴之后过这么久，才把剪贴板还给用户
+
+# ---------------- 设置文件（给用户改的，不用动代码） ----------------
+CONFIG_FILE = '设置.txt'      # 放在程序旁边；改完重启外挂生效
+CONFIG_FOUND = None           # 实际读到的配置文件路径（None = 没找到，用默认）
+
+_CFG_KEYS = {
+    '上屏方式': 'commit_mode',
+    '粘贴最小间隔': 'clip_settle',
+    '还原延迟': 'clip_restore_delay',
+}
+
+
+def _parse_config(text):
+    """把 `键 = 值` 文本解析成 {规范键: 原始值}。`#` 开头和空行忽略。"""
+    out = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or line.startswith(';'):
+            continue
+        if '=' not in line:
+            continue
+        k, v = line.split('=', 1)
+        k, v = k.strip(), v.strip()
+        canon = _CFG_KEYS.get(k)
+        if canon:
+            out[canon] = v
+    return out
+
+
+def _apply_config(cfg):
+    """把解析结果落到全局参数上。非法值一律忽略，保持默认。"""
+    global COMMIT_MODE, CLIP_SETTLE, CLIP_RESTORE_DELAY
+    v = cfg.get('commit_mode')
+    if v in ('paste', 'direct'):
+        COMMIT_MODE = v
+    for key, cur in (('clip_settle', CLIP_SETTLE),
+                     ('clip_restore_delay', CLIP_RESTORE_DELAY)):
+        if key not in cfg:
+            continue
+        try:
+            num = float(cfg[key])
+        except ValueError:
+            continue
+        if num < 0:
+            continue
+        if key == 'clip_settle':
+            CLIP_SETTLE = num
+        else:
+            CLIP_RESTORE_DELAY = num
+
+
+def _load_config():
+    """读程序旁边的 设置.txt。文件不存在就静默用默认值。"""
+    global CONFIG_FOUND
+    path = os.path.join(_HERE, CONFIG_FILE)
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            _apply_config(_parse_config(f.read()))
+        CONFIG_FOUND = path
+    except Exception as e:
+        try:
+            log('设置文件读取失败: %r' % e)
+        except Exception:
+            pass
 RELOAD_SECS = 2            # 词库热重载检查间隔
 BUF_TIMEOUT = 4.0          # 缓冲超时（秒）
 EXCEPTION_LIMIT = 20       # 回调异常保险丝
@@ -163,6 +229,10 @@ def log(msg):
             f.write(time.strftime('[%m-%d %H:%M:%S] ') + msg + '\n')
     except Exception:
         pass
+
+
+# 设置文件在这里生效（要等 log 已定义，失败时才写得出日志）
+_load_config()
 
 
 # ---------------- 真实中英态查询 ----------------
@@ -667,7 +737,12 @@ def main():
         (os.getpid(), COMMIT_MODE, SPACE_MAX_LEN, DIGIT_MAX_LEN, EXCEPTION_LIMIT))
     log('运行模式: %s' % ('exe(打包)' if getattr(sys, 'frozen', False) else '源码'))
     log('词表路径: %s' % DICT_PATH)
-    log('剪贴板: 还原延迟=%.1fs 粘贴最小间隔=%.0fms' % (CLIP_RESTORE_DELAY, CLIP_SETTLE * 1000))
+    log('设置文件: %s' % (CONFIG_FOUND or '未找到（用默认值）'))
+    if COMMIT_MODE == 'paste':
+        log('上屏方式: paste 剪贴板粘贴（会动剪贴板） | 还原延迟=%.1fs 最小间隔=%.0fms'
+            % (CLIP_RESTORE_DELAY, CLIP_SETTLE * 1000))
+    else:
+        log('上屏方式: direct 直接注入（完全不碰剪贴板）')
     kernel32.CreateMutexW(None, False, 'JDDictHelper_Doubao_Mutex')
     if ctypes.get_last_error() == 183:
         log('已有实例在运行，退出')

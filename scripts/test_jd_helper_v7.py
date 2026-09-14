@@ -359,6 +359,37 @@ check('★★ 延迟消费下三次粘贴都对', pasted == ['甲', '乙', '丙'
 m.clip_get = lambda: clip['text']
 m.clip_set = lambda s: (clip.__setitem__('text', s), True)[1]
 
+# ---- 21h~21j 设置文件 & direct 模式 ----
+
+# 21h 设置文件解析
+_cfg = m._parse_config('# 注释行\n上屏方式 = direct\n粘贴最小间隔 = 0.5\n'
+                       '乱七八糟没有等号\n还原延迟=1.5\n')
+check('★ 设置：解析「上屏方式」', _cfg.get('commit_mode') == 'direct', str(_cfg))
+check('★ 设置：解析数字项（有无空格都行）',
+      _cfg.get('clip_settle') == '0.5' and _cfg.get('clip_restore_delay') == '1.5',
+      str(_cfg))
+
+# 21i 应用设置：非法值必须被忽略，不能被写坏
+m.COMMIT_MODE = 'paste'
+m._apply_config({'commit_mode': '乱写'})
+check('★ 设置：非法值被忽略', m.COMMIT_MODE == 'paste', m.COMMIT_MODE)
+m._apply_config({'commit_mode': 'direct'})
+check('★ 设置：direct 生效', m.COMMIT_MODE == 'direct', m.COMMIT_MODE)
+
+# 21j ★ direct 模式：上屏全程零剪贴板操作
+reset()
+touched = []
+m.clip_get = lambda: (touched.append('get'), 'x')[1]
+m.clip_set = lambda s: (touched.append('set'), True)[1]
+m.COMMIT_MODE = 'direct'
+REAL_COMMIT('艾', 2)
+check('★ direct：零剪贴板操作', touched == [], str(touched))
+check('★ direct：退格 + 直发都有', ('bs', 2) in sent and ('uni', '艾') in sent, str(sent))
+
+m.COMMIT_MODE = 'paste'
+m.clip_get = lambda: clip['text']
+m.clip_set = lambda s: (clip.__setitem__('text', s), True)[1]
+
 # 22 ime_chinese 的真实实现可调用且返回布尔
 check('ime_chinese() 返回布尔', isinstance(m.ime_chinese(), bool), repr(m.ime_chinese()))
 

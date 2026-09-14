@@ -35,7 +35,10 @@
 【上屏方式】
     默认用剪贴板 + Ctrl+V 粘贴。原因：ZCode 这类 Chromium/Electron 应用在
     IME 组码没收起时会把"注入"的字符吞掉（先出现再消失），粘贴不受影响。
-    改直发：编辑 jd_helper.pyw，把 COMMIT_MODE = 'paste' 改成 'direct'。
+    **不用改代码**：程序旁边的 `设置.txt` 里把 `上屏方式` 改成 `direct` 即切换
+    直发（完全不碰剪贴板，Ditto 这类剪贴板历史工具不会记任何东西）。
+    设置.txt 支持 3 个键：上屏方式(paste|direct) / 粘贴最小间隔(秒) / 还原延迟(秒)；
+    改完重启外挂生效；文件删掉用默认值。见 release/v7-外挂-透传版/设置.txt 的注释。
 
     ★ v7 修过的一个真 bug：快打时会偶尔粘出剪贴板里的旧内容（"曾经打过的东西"）。
       根因 = Ctrl+V 只是把按键排进目标窗口队列，目标何时真去读剪贴板是不确定的，
@@ -61,7 +64,7 @@
 【面向用户分发】
     直接发 release/v7-外挂-透传版/ 整个文件夹（免装 Python）：
       jd_helper.exe（9.8MB，单文件，**词表已内嵌**） + 简单鹤V9.3.0.txt
-      + run.bat + stop.bat + 使用教程.md
+      + run.bat + stop.bat + status.bat + 设置.txt + 使用教程.md
     对方双击 run.bat（或 jd_helper.exe）即可，**不需要 Python**。
     ★ 词表已经打进 exe 里，所以**单发一个 jd_helper.exe 也能用**；
       想换词表就把自己的 简单鹤*.txt 放到 exe 旁边（优先级高于内嵌的那份）。
