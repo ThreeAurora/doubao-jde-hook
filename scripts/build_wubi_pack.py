@@ -1,19 +1,34 @@
 # -*- coding: utf-8 -*-
 """
-build_wubi_pack.py v2 —— 生成替换用的五笔系统词库包（结构语义全按原包实测）
+build_wubi_pack.py v3 —— 生成替换用的五笔系统词库包（v1.4，结构语义全按原包实测）
 
 用户需求：
-  一码：全部候选（3-4条，原样）
-  二码：全部候选（原样，可能含①②占位符）
+  一码：全部候选（3条，原样）
+  二码：全部候选（原样）
   三码：首选
-  四码：首选 + 全部单字（按码表行序，占位符词条若豆包无则跳过）
+  四码：只收单字（v1.4 修正：码表行1若是词不要，只收该码下全部单字按行序）
+  z 必须生效（6,627 条 z 编码）
+
+v1.4 相对 v1.3 的 4 处改动（见 build 内注释 [FIX 1..4]）：
+  FIX1 四码筛选：只收单字
+  FIX2 hi 字段复用原包（原包 hi 全唯一，v1.3 填常数 0x11223344 是高嫌疑项）
+  FIX3 去掉"尾部字母偏移表"——实测证明它不存在：
+       原包槽位表从 0x25 起 9B/条恰好铺满到内层块（(0x15EC08-0x25)/9 = 159627 整除），
+       最后一条是终止哨兵 [letter=0][v1=N][count=0]。
+       前任 AI 看到的"20 项尾表/缺 a,b,c,e,s,x"是槽位表最深层叶子节点的误读
+       （叶子 v1 恒等于越界值 N；字母序列有重复 w/y，不可能是每字母一条）。
+  FIX4 z 变体：a = z 全保留；b = z 一码候选置空但子树保留（二分定位 z 崩溃源）
+
+用法：
+  python build_wubi_pack.py a    -> new_wubi86_v14a.bin
+  python build_wubi_pack.py b    -> new_wubi86_v14b.bin
 
 原包格式（实测）：
-  主头 0x25B：+0x0C=内层块偏移 +0x10=有效节点引用总数 +0x18=内层块前尺寸
+  主头 0x25B：+0x0C=内层块偏移 +0x10=有效节点引用总数 +0x18=(内层块偏移-0x1C，语义未定)
   槽位表（层序布局，9B/条 [u32 val=(v1<<8)|letter][pad][u32 count]）：
     v1 = 子树首条目号+1（保证同层 v1 单调递增；叶子=后继的 v1）
     count = 候选组在节点流的字节偏移（无候选=0）
-  内层块 0x18B：[magic][ver][0x18][+0xC=编码表块相对偏移][0x18][+0x14=节点流长度][0x80000]
+  内层块 0x18B：[magic][ver][0x18][+0xC=编码表块相对偏移][0x18][+0x14=节点流长度]
   节点流：[u16 len][8B节点×len/8]，len=0 空组；节点 lo=[bit31][bits24-30 排序键][bits0-23 词条偏移]
   编码表块：原样拷贝（字符ID→默认编码，与查询无关）
 """
@@ -23,11 +38,14 @@ from collections import OrderedDict
 sys.path.insert(0, r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts")
 from decode_sysdict import key_at
 
+VARIANT = (sys.argv[1].lower() if len(sys.argv) > 1 else 'a')
+assert VARIANT in ('a', 'b'), '变体只能是 a 或 b'
+
 WUBI_PATH = r"C:\Program Files\DoubaoIME\versions\v0.9.0.0\files\data\dict\642794bb90df"
 PYIN_PATH = r"C:\Program Files\DoubaoIME\versions\v0.9.0.0\files\data\dict\991bca749d55"
 CODE_PATH = r"C:\Users\Administrator\Documents\[ 小鹤自改 ]\简单鹤V9.3.0.txt"
 W2O_PATH = r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts\pinyin_word2off.json"
-OUT_PATH = r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts\new_wubi86.bin"
+OUT_PATH = r"E:\CCSpace\projects\2026\09\豆包五笔词表逆向\scripts\new_wubi86_v14%s.bin" % VARIANT
 
 MAGIC, VER = 0x7919, 0x134B107
 NODE_CAP = 0x80000
@@ -58,8 +76,10 @@ def slot_o(idx):
 
 sys.setrecursionlimit(200000)
 orig_word_off = {}
+orig_hi = {}          # [FIX2] idx24 -> 原包 hi 字段（词条属性）
 
 def scan_group(cnt):
+    """返回 [(idx24, hi), ...]（hi 用于 FIX2 复用）"""
     out = []
     off = NODE_STREAM + cnt
     ln = struct.unpack_from("<H", wb, off)[0]
@@ -69,16 +89,18 @@ def scan_group(cnt):
         lo, hi = struct.unpack_from("<II", wb, off + 2 + k * 8)
         if lo == 0xFFFFFFFF or hi == 0:
             continue
-        out.append(lo & 0xFFFFFF)
+        out.append((lo & 0xFFFFFF, hi))
     return out
 
 def walk_orig(idx, code, level):
-    if level >= 1:
-        for idx24 in scan_group(slot_o(idx)[2]):
-            if code not in orig_word_off:
-                w = word_of(idx24)
-                if w:
-                    orig_word_off[w] = idx24
+    # 根层(level=0，单字母)也要扫：v2 的 level>=1 会漏掉一码候选词的 hi 与 idx24
+    for idx24, hi in scan_group(slot_o(idx)[2]):
+        if idx24 not in orig_hi:               # [FIX2] 建 hi 映射
+            orig_hi[idx24] = hi
+        if code not in orig_word_off:
+            w = word_of(idx24)
+            if w:
+                orig_word_off[w] = idx24
     if level >= 4:
         return
     for i in range(slot_o(idx)[1], slot_o(idx + 1)[1]):
@@ -88,7 +110,7 @@ def walk_orig(idx, code, level):
 
 for i in range(1, 26):
     walk_orig(i, chr(slot_o(i)[0]), 0)
-print(f"[1] 原包词→偏移: {len(orig_word_off)} 词")
+print(f"[1] 原包词→偏移: {len(orig_word_off)} 词; hi 映射: {len(orig_hi)} 条")
 
 # ---------- 2) 简单鹤筛选 ----------
 PH = set("\u2460\u2461\u2462\u2463\u2464\u2465\u2466\u2467\u2468")
@@ -112,7 +134,7 @@ for code, words in by_code.items():
     elif n == 3:
         pool = words[:1]                               # 三码：首选
     else:
-        pool = [words[0]] + [w for w in words[1:] if len(w) == 1]   # 四码：首选+单字
+        pool = [w for w in words if len(w) == 1]       # [FIX1] 四码：只收单字
     for w in pool:
         if w in seen:
             continue
@@ -124,6 +146,11 @@ for code, words in by_code.items():
         cands.append((w, idx24))
     if cands:
         target[code] = cands
+
+# [FIX4] z 变体：b 版把 z 一码候选置空（子树保留，打 za/zz 仍有候选）
+if VARIANT == 'b' and 'z' in target:
+    del target['z']
+    print("[FIX4] 变体 b：z 一码候选已置空（z 子树保留）")
 
 n_refs = sum(len(v) for v in target.values())
 n_ph = sum(1 for v in target.values() for w, _ in v if is_ph(w))
@@ -197,7 +224,7 @@ def emit_group(slot_idx, cands):
     for rank, (w, idx24) in enumerate(cands):
         f7 = min(64 + rank, 127)
         lo = (1 << 31) | (f7 << 24) | idx24
-        hi = 0x11223344  # 非零常数（原包 hi 均非零，语义未用于查询主链）
+        hi = orig_hi.get(idx24, 0x11223344)   # [FIX2] 复用原包 hi（词条属性）
         payload += struct.pack("<II", lo, hi)
     node_stream.extend(struct.pack("<H", len(payload)))
     node_stream.extend(payload)
@@ -228,20 +255,14 @@ for level, items in enumerate(layers):
 
 for s in range(1, N_SLOTS):
     slot_bytes += struct.pack("<IBI", (v1s[s] << 8) | slot_letter[s], 0, count_of_slot[s])
+# 终止哨兵（模仿原包末条：[letter=0][v1=越界值N][count=0]）
+slot_bytes += struct.pack("<IBI", (N_SLOTS + 1) << 8, 0, 0)
 
-# 尾部字母偏移表：[u32 该字母最后候选组偏移][u8 字母][u32 总引用-1]
-letter_last = {}
-def collect_last(node, code, level):
-    if "$" in node and count_of_slot[node["_slot"]] is not None:
-        letter_last.setdefault(code[0], count_of_slot[node["_slot"]])
-    if level >= 4:
-        return
-    for ch in sorted(k for k in node.keys() if k not in ("$", "_slot")):
-        collect_last(node[ch], code + ch, level + 1)
-collect_last(root, "", 0)
-tail = bytearray()
-for ch in sorted(letter_last):
-    tail += struct.pack("<IcI", letter_last[ch], ch.encode(), n_refs - 1)
+# [FIX3] 不再生成"尾部字母偏移表"
+# 实测：原包槽位表从 0x25 起 9B/条恰好铺满到内层块（(0x15EC08-0x25)/9 = 159627 整除），
+# 末条为终止哨兵 [letter=0][v1=N][count=0]，槽位表后没有任何表区段。
+# v1.3 凭空插入的 26 条(234B)会让内层块前多出一段引擎不认识的条目。
+tail = b""
 
 inner_off = HEADER_LEN + len(slot_bytes) + len(tail)
 node_len = len(node_stream)
@@ -260,7 +281,8 @@ struct.pack_into("<I", header, 0x08, 0x1C)
 struct.pack_into("<I", header, 0x0C, inner_off)
 struct.pack_into("<I", header, 0x10, n_refs)
 struct.pack_into("<I", header, 0x14, 0x1C)
-struct.pack_into("<I", header, 0x18, inner_off)   # 槽位区结束（=内层块前尺寸）
+# +0x18：原包实测 = inner_off - 0x1C（并非 inner_off 本身；语义未定，精确模仿）
+struct.pack_into("<I", header, 0x18, inner_off - 0x1C)
 struct.pack_into("<I", header, 0x1C, 0x100)
 struct.pack_into("<I", header, 0x20, 0)
 # 0x24 = pad 0
