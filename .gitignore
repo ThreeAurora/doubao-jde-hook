@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 stage1_result.json
 stage2_result.json
+
+# 助手工作目录（记忆/日志），不属于项目源码
+.workbuddy/
