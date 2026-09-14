@@ -1,0 +1,391 @@
+# -*- coding: utf-8 -*-
+"""jd_helper_v7（透传版）状态机冒烟测试
+================================================================
+不装钩子、不碰真实键盘、不碰真实剪贴板：
+把合成按键喂进 _hook_inner，把 send_* / clip_* / ime_chinese / commit_sync 打桩后验证行为。
+最后单独测真实的 commit_sync（paste 路径）。
+
+用法: python test_jd_helper_v7.py
+"""
+import ctypes
+import importlib.util
+import os
+import sys
+import threading
+import time
+
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
+PYW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '外挂', 'jd_helper_v7.pyw')
+spec = importlib.util.spec_from_file_location('jd7', PYW)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+# ---- 打桩（绝不能真的注入键盘 / 碰剪贴板）----
+m.TABLE_ALL = {'a': ['啊', '爱'],
+               'ab': ['阿吧'],
+               'aiz': ['艾'],
+               'zzzz': ['字1', '字2', '字3'],
+               'mmmm': ['密密麻麻']}
+m.TABLE_READY = True
+sent, logs, clip = [], [], {'text': None}
+m.log = lambda s: logs.append(s)
+m.send_keys_batch = lambda evs: sent.append(('keys', tuple(evs)))
+m.send_text = lambda s: sent.append(('uni', s))
+m.send_backspaces = lambda n: sent.append(('bs', n))
+m.clip_get = lambda: clip['text']
+m.clip_set = lambda s: (clip.__setitem__('text', s), True)[1]
+
+REAL_COMMIT = m.commit_sync
+m.commit_sync = lambda w, n=0: sent.append(('commit', w, n))
+
+FAILS = []
+FAKE_FG = [0x1111]
+CN = [True]
+MODS = [False]                       # Ctrl/Alt/Win 是否按下（_mods_down 打桩）
+m.user32.GetForegroundWindow = lambda: FAKE_FG[0]
+m.ime_chinese = lambda: CN[0]
+m._mods_down = lambda: MODS[0]
+
+A, Z, B, I, R, U, M_, O = 0x41, 0x5A, 0x42, 0x49, 0x52, 0x55, 0x4D, 0x4F
+SPACE, ESC, BACK, ENTER = 0x20, 0x1B, 0x08, 0x0D
+D1, D2, D3 = 0x31, 0x32, 0x33
+SEMI, QUOTE = 0xBA, 0xDE
+CTRL_L, ALT_L, SHIFT_L, J, C, V = 0xA2, 0xA4, 0xA0, 0x4A, 0x43, 0x56
+
+
+def press(vk, down=True):
+    kb = m.KBDLLHOOKSTRUCT()
+    kb.vkCode = vk
+    kb.scanCode = 0
+    kb.flags = 0
+    lp = ctypes.cast(ctypes.pointer(kb), ctypes.c_void_p).value
+    return m._hook_inner(0, m.WM_KEYDOWN if down else m.WM_KEYUP, lp)
+
+
+def press_via_guard(vk):
+    """走外层 hook_proc（带异常保险丝）"""
+    kb = m.KBDLLHOOKSTRUCT()
+    kb.vkCode = vk
+    kb.scanCode = 0
+    kb.flags = 0
+    lp = ctypes.cast(ctypes.pointer(kb), ctypes.c_void_p).value
+    return m.hook_proc(0, m.WM_KEYDOWN, lp)
+
+
+def type_code(letters):
+    for ch in letters:
+        press(0x41 + (ord(ch) - 97))
+
+
+def reset():
+    sent.clear()
+    logs.clear()
+    clip['text'] = None
+    m.buf_clear()
+    CN[0] = True
+    MODS[0] = False
+    FAKE_FG[0] = 0x1111
+    m.last_fg = FAKE_FG[0]
+    # 剪贴板借用状态复位
+    m._clip_ours = None
+    m._clip_orig = None
+    m._clip_orig_valid = False
+    m._clip_last_paste = 0.0
+    m._clip_restore_at = 0.0
+
+
+def check(name, cond, extra=''):
+    print(('  [PASS] ' if cond else '  [FAIL] ') + name + (('  ' + extra) if extra else ''))
+    if not cond:
+        FAILS.append(name)
+
+
+def committed():
+    return [s for s in sent if s[0] == 'commit']
+
+
+print('COMMIT_MODE=%s  SPACE_MAX_LEN=%d  DIGIT_MAX_LEN=%d  SEMI_LEN_OK=%s'
+      % (m.COMMIT_MODE, m.SPACE_MAX_LEN, m.DIGIT_MAX_LEN, m.SEMI_LEN_OK))
+
+# 1 ★ 字母必须透传给豆包（候选 UI 正常的关键）
+reset()
+r = press(A)
+check('★ 字母透传（豆包能收到）', r != 1, 'ret=%s' % r)
+check('★ 字母进缓冲', m.buf_get() == ['a'], str(m.buf_get()))
+check('★ 字母透传时零注入', not sent, str(sent))
+
+# 2 退格透传 + 回退缓冲
+reset()
+press(A)
+press(A)
+r = press(BACK)
+check('退格透传', r != 1, 'ret=%s' % r)
+check('退格回退一位', m.buf_get() == ['a'], str(m.buf_get()))
+
+# 3 1 键 + 空格命中 -> 吞空格 + 提交首选
+reset()
+press(A)
+r = press(SPACE)
+check('1键空格：吞掉（ret=1）', r == 1, 'ret=%s' % r)
+check('1键空格：提交首选且退格1', committed() == [('commit', '啊', 1)], str(sent))
+
+# 4 ★ 4 键 + 空格必须归豆包
+reset()
+type_code('zzzz')
+r = press(SPACE)
+check('★ 4键空格：透传给豆包', r != 1, 'ret=%s' % r)
+check('★ 4键空格：绝不提交', not committed(), str(sent))
+
+# 5 缓冲为空时空格透传
+reset()
+r = press(SPACE)
+check('缓冲空：空格透传', r != 1, 'ret=%s' % r)
+check('缓冲空：零注入', not sent, str(sent))
+
+# 6 不命中（码不在表）+ 空格 -> 原样透传，零注入
+reset()
+type_code('zzz')          # 3 键，'zzz' 不在表里
+r = press(SPACE)
+check('★ 不命中：空格透传', r != 1, 'ret=%s' % r)
+check('★ 不命中：零注入（不伪造空格）', not sent, str(sent))
+
+# 7 数字 1~2 键命中 -> 选位
+reset()
+press(A)
+r = press(D2)
+check('1键数字2：吞掉', r == 1, 'ret=%s' % r)
+check('1键数字2：②选', committed() == [('commit', '爱', 1)], str(sent))
+
+# 8 ★ 3 键 + 数字 -> 归豆包
+reset()
+type_code('aiz')
+r = press(D1)
+check('★ 3键数字1：透传（归豆包）', r != 1, 'ret=%s' % r)
+check('★ 3键数字1：零提交', not committed(), str(sent))
+
+# 9 ★ 4 键 + 分号 -> 码表②选
+reset()
+type_code('zzzz')
+r = press(SEMI)
+check('★ 4键分号：吞掉', r == 1, 'ret=%s' % r)
+check('★ 4键分号：②选', committed() == [('commit', '字2', 4)], str(sent))
+
+# 10 ★ 4 键 + 引号 -> 码表③选
+reset()
+type_code('zzzz')
+r = press(QUOTE)
+check('★ 4键引号：③选', committed() == [('commit', '字3', 4)], str(sent))
+
+# 11 ★ 3 键 + 分号 -> 透传（SEMI_LEN_OK 不含 3）
+reset()
+type_code('aiz')
+r = press(SEMI)
+check('★ 3键分号：透传', r != 1, 'ret=%s' % r)
+check('★ 3键分号：零提交', not committed(), str(sent))
+
+# 12 2 键 + 分号 -> 码表②选
+reset()
+type_code('ab')
+r = press(SEMI)
+check('2键分号：②选（ab 只有一个候选 -> 忽略）', r == 1, 'ret=%s' % r)
+
+# 13 ★ 英文态：一律透传（连空格也不碰）
+reset()
+CN[0] = False
+press(A)
+r = press(SPACE)
+check('★ 英文态：空格透传', r != 1, 'ret=%s' % r)
+check('★ 英文态：零注入', not sent, str(sent))
+
+# 14 英文态下数字也不碰
+reset()
+CN[0] = False
+press(A)
+r = press(D2)
+check('英文态：数字透传', r != 1, 'ret=%s' % r)
+
+# 15 ★ 修饰键按下时的字母组合（Ctrl+C / Alt+F）不进缓冲，原样透传
+reset()
+press(A)                             # 先有一个正常字母在缓冲里
+MODS[0] = True
+r = press(C)                         # Ctrl+C：应清缓冲 + 放行，不把 c 当码
+check('★ 修饰键组合：字母透传', r != 1, 'ret=%s' % r)
+check('★ 修饰键组合：清空缓冲', m.buf_get() == [], str(m.buf_get()))
+check('★ 修饰键组合：零注入', not sent, str(sent))
+MODS[0] = False
+
+# 16 无修饰键的普通字母照常进缓冲（j 就是一个正常码）
+reset()
+r = press(J)
+check('普通字母进缓冲（j）', m.buf_get() == ['j'], str(m.buf_get()))
+check('普通字母零注入', not sent, str(sent))
+
+# 16b 修饰键本身透传（Ctrl 不进缓冲）
+reset()
+r = press(CTRL_L)
+check('Ctrl 键透传且不进缓冲', r != 1 and m.buf_get() == [], str(m.buf_get()))
+
+# 17 切窗口清缓冲
+reset()
+press(A)
+FAKE_FG[0] = 0x2222
+press(A)
+check('切窗口清空缓冲', m.buf_get() == ['a'], str(m.buf_get()))
+
+# 18 Esc 清缓冲且透传
+reset()
+press(A)
+r = press(ESC)
+check('Esc 透传', r != 1, 'ret=%s' % r)
+check('Esc 清空缓冲', m.buf_get() == [], str(m.buf_get()))
+
+# 19 其他键（回车）清缓冲且透传
+reset()
+press(A)
+r = press(ENTER)
+check('回车透传', r != 1, 'ret=%s' % r)
+check('回车清空缓冲', m.buf_get() == [], str(m.buf_get()))
+
+# 20 真实 commit_sync 的 paste 路径：设剪贴板 -> 退格 -> Ctrl+V
+reset()
+box = {'v': '原内容'}
+m.clip_get = lambda: box['v']
+m.clip_set = lambda s: (box.__setitem__('v', s), True)[1]
+REAL_COMMIT('艾', 3)
+check('paste：退格 3 下', ('bs', 3) in sent, str(sent))
+check('paste：剪贴板被设成词', box['v'] == '艾', repr(box['v']))
+ctrl_v = [s for s in sent if s[0] == 'keys' and any(e[0] == V for e in s[1])]
+check('paste：发出了 Ctrl+V', bool(ctrl_v), str(sent))
+
+# 21 paste 不可用时降级直发
+reset()
+m.clip_set = lambda s: False
+REAL_COMMIT('艾', 2)
+check('paste 失败 -> 降级直发', ('uni', '艾') in sent, str(sent))
+check('降级时也退格', ('bs', 2) in sent, str(sent))
+m.clip_get = lambda: clip['text']
+m.clip_set = lambda s: (clip.__setitem__('text', s), True)[1]
+
+# ---- 21b~21f ★ 剪贴板竞态（历史 bug：快打时把剪贴板里的旧内容打上屏）----
+
+def _clip_box(init):
+    """可控剪贴板盒：把 clip_get/clip_set 都指向同一个 dict。"""
+    box = {'v': init}
+    m.clip_get = lambda: box['v']
+    m.clip_set = lambda s: (box.__setitem__('v', s), True)[1]
+    return box
+
+
+# 21b 连续快打：剪贴板必须停在"最后一个词"，原始内容只记一次
+reset()
+box = _clip_box('用户的旧内容')
+REAL_COMMIT('甲', 1)
+REAL_COMMIT('乙', 1)
+check('★ 连打：剪贴板=最后一个词', box['v'] == '乙', repr(box['v']))
+check('★ 连打：没被还原成上一个词', m._clip_ours == '乙', repr(m._clip_ours))
+check('★ 连打：记录的是用户原始内容', m._clip_orig == '用户的旧内容', repr(m._clip_orig))
+
+# 21c 到期还原 -> 还的是"用户原始内容"
+m._clip_restore_at = 0.0
+m.clip_restore_step()
+check('★ 还原后=用户原始内容', box['v'] == '用户的旧内容', repr(box['v']))
+check('★ 还原后占用标记清空', m._clip_ours is None)
+
+# 21d 未到期绝不还原（连打过程中剪贴板要保持是我们的词）
+reset()
+box = _clip_box('用户的旧内容')
+REAL_COMMIT('甲', 1)
+m._clip_restore_at = time.time() + 100
+m.clip_restore_step()
+check('★ 未到期不还原', box['v'] == '甲', repr(box['v']))
+
+# 21e 用户自己动过剪贴板 -> 放弃还原，绝不覆盖他
+reset()
+box = _clip_box('用户的旧内容')
+REAL_COMMIT('甲', 1)
+box['v'] = '用户新复制的东西'
+m._clip_restore_at = 0.0
+m.clip_restore_step()
+check('★ 用户动过则放弃还原', box['v'] == '用户新复制的东西', repr(box['v']))
+
+# 21f ★ 两次粘贴之间有最小间隔（保证上一次 Ctrl+V 先被消费掉）
+reset()
+box = _clip_box('x')
+_vtimes = []
+_orig_cv = m._send_ctrl_v
+m._send_ctrl_v = lambda: (_vtimes.append(time.time()), _orig_cv())[1]
+REAL_COMMIT('甲', 1)
+REAL_COMMIT('乙', 1)
+m._send_ctrl_v = _orig_cv
+check('★ 连打两次都发了 Ctrl+V', len(_vtimes) == 2, str(len(_vtimes)))
+_gap = (_vtimes[1] - _vtimes[0]) if len(_vtimes) == 2 else -1
+check('★ 两次粘贴有最小间隔', _gap >= m.CLIP_SETTLE * 0.8,
+      'gap=%.3fs 要求>=%.3fs' % (_gap, m.CLIP_SETTLE * 0.8))
+
+# 21g ★★ 集成复现：目标应用"延迟读剪贴板"，粘出来的必须始终是本次要上屏的词
+#
+# 这是主人报的那个 bug 的根因模型：Ctrl+V 只是把按键排进目标队列，
+# 目标**过一会儿**才真去读剪贴板。这中间剪贴板要是被改写/还原，就粘错了。
+# 模型里目标 40ms 后才读（< CLIP_SETTLE=120ms，正常应用的量级）。
+# 备注：若目标消费比 CLIP_SETTLE 还慢，本方案就挡不住了 —— 那时的正解是 COMMIT_MODE='direct'。
+reset()
+box = {'v': None}
+m.clip_get = lambda: box['v']
+m.clip_set = lambda s: (box.__setitem__('v', s), True)[1]
+
+pasted = []
+CONSUME_DELAY = 0.04
+
+
+def _fake_ctrl_v():
+    """异步读：模拟目标窗口稍后才去读剪贴板（故意不 join，让竞态有机会发生）。"""
+    def read_later():
+        time.sleep(CONSUME_DELAY)
+        pasted.append(box['v'])
+    threading.Thread(target=read_later, daemon=True).start()
+
+
+_orig_cv3 = m._send_ctrl_v
+m._send_ctrl_v = _fake_ctrl_v
+REAL_COMMIT('甲', 1)
+REAL_COMMIT('乙', 1)
+REAL_COMMIT('丙', 1)
+m._send_ctrl_v = _orig_cv3
+time.sleep(0.4)                       # 等所有延迟读取落地
+check('★★ 延迟消费下三次粘贴都对', pasted == ['甲', '乙', '丙'], str(pasted))
+
+m.clip_get = lambda: clip['text']
+m.clip_set = lambda s: (clip.__setitem__('text', s), True)[1]
+
+# 22 ime_chinese 的真实实现可调用且返回布尔
+check('ime_chinese() 返回布尔', isinstance(m.ime_chinese(), bool), repr(m.ime_chinese()))
+
+# 22b 词表路径跟随脚本：_find_dict() 必须给出一个真实存在的 .txt
+check('_find_dict() 路径是 .txt', str(m.DICT_PATH).lower().endswith('.txt'), str(m.DICT_PATH))
+check('_find_dict() 文件存在', os.path.exists(m.DICT_PATH), str(m.DICT_PATH))
+
+# 23 保险丝：回调内异常不会掀翻键盘
+reset()
+orig_push = m.buf_push
+
+
+def boom(c):
+    raise RuntimeError('boom')
+
+
+m.buf_push = boom
+try:
+    r = press_via_guard(A)
+    check('★ 回调异常被吞，不抛到系统', True, 'ret=%s' % r)
+except Exception as e:
+    check('★ 回调异常被吞，不抛到系统', False, repr(e))
+m.buf_push = orig_push
+
+print()
+if FAILS:
+    print('失败 %d 项: %s' % (len(FAILS), FAILS))
+    sys.exit(1)
+print('全部通过')
+sys.exit(0)
