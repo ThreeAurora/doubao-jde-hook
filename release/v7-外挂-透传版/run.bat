@@ -2,14 +2,13 @@
 cd /d "%~dp0"
 
 if not exist "jd_helper.exe" (
-    echo [X] jd_helper.exe not found next to this file.
-    echo     Please keep all files in the same folder.
+    echo [X] 找不到 jd_helper.exe，请把所有文件放在同一个文件夹里。
     pause
     exit /b 1
 )
 
 start "" "%~dp0jd_helper.exe"
 
-echo Helper started in the background.
-echo Closing this window will NOT stop it. To stop, run stop.bat.
-timeout /t 3 >nul
+echo 外挂已启动（它在后台跑，没有窗口，这是正常的）。
+echo 关闭这个窗口不会停掉它；要停请双击 stop.bat。
+%SystemRoot%\System32\timeout.exe /t 4 >nul
