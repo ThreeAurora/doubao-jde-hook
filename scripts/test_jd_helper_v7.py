@@ -89,6 +89,10 @@ def reset():
     MODS[0] = False
     FAKE_FG[0] = 0x1111
     m.last_fg = FAKE_FG[0]
+    # Shift 自维护状态复位（左右 Shift 按下集合一并清空）
+    m._shift_down_t = 0.0
+    m._shift_with_key = False
+    m._shift_down.clear()
     # 剪贴板借用状态复位
     m._clip_ours = None
     m._clip_orig = None
@@ -318,6 +322,41 @@ press(0x25)                                  # Shift+左箭头（窗口内杂键
 press(0x25, down=False)
 press(SHIFT_L, down=False)
 check('★ Shift+方向键不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 14o ★★ 左右 Shift 同时按下 = 组合（不是"单击切换"），ENG_SELF 不得翻转
+#（用户最新复现：同时按左右 Shift 后挂与输入法不同步，和 Shift+Enter 一样的误判。根因：
+#  旧逻辑把第二颗 Shift(vk 0xA1) 当"修饰键"放行，第一颗抬起就被误判成"单击切换"翻转。
+#  现用 _shift_down 集合按 vk 区分左右两颗：第二颗落下即标杂键，任何一颗在位期间抬起都
+#  不算"单击抬起"，最后一颗抬起发现期间有杂键也不翻转。）
+reset()
+m.ENG_SELF = True
+press(SHIFT_L)                               # 左 Shift 按下（第一颗）
+press(0xA1)                                  # 右 Shift 按下（第二颗 = 组合）→ 自动标杂键
+press(0xA1, down=False)                      # 右 Shift 抬起（左还按着 → 不判切换）
+press(SHIFT_L, down=False)                   # 左 Shift 抬起（期间有杂键 → 不得翻转）
+check('★ 左右 Shift 同时按下不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+# 先抬左后抬右的顺序同样不翻转
+m.ENG_SELF = True
+press(0xA1)                                  # 右 Shift 按下（第一颗）
+press(SHIFT_L)                               # 左 Shift 按下（第二颗）
+press(SHIFT_L, down=False)                   # 先抬左
+press(0xA1, down=False)                      # 再抬右 → 不得翻转
+check('★ 左右同按先抬左也不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 14p 左右同按之后单颗 Shift 仍能正常切换（切换能力不受损）
+press(SHIFT_L)
+press(SHIFT_L, down=False)
+check('★ 左右同按后单击 Shift 仍可切回', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 14q 长按触发同一颗 Shift 的重发 WM_KEYDOWN → 不重复计数，抬起照常算单击切换
+#（重发事件若不忽略，_shift_down 会被顶到 >1，反而把自己误判成"左右同按"）
+reset()
+m.ENG_SELF = False
+press(SHIFT_L)                               # 按下
+press(SHIFT_L)                               # 长按重发（vk 已在集合 → 忽略）
+press(SHIFT_L)                               # 再次重发
+press(SHIFT_L, down=False)
+check('★ 长按重发不重复计数，抬起照常切换', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
 
 # 14f ★★ 用户原始复现：单击 Shift 切英 → s → 空格 → 不得上屏"三"（Imm 谎报中文也不怕）
 reset()

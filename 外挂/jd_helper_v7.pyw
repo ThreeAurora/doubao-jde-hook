@@ -445,36 +445,54 @@ def _combo_recent():
     return (time.monotonic() - _combo_t) <= COMBO_QZ_MS / 1000.0
 
 
-def _track_shift_event(wParam):
+def _track_shift_event(wParam, vk):
     """盯 Shift 按下/抬起，识别「切换中英」并写入自维护标志 ENG_SELF。
 
     为什么需要它：豆包这类输入法单击 Shift 切中英，但标准 Imm 转换模式查询
     （IMC_GETCONVERSIONMODE）常年谎报中文。若只靠查询判断，英文态下打的字母
     会被当成中文组码，空格一裁决就上屏固定词（用户报的"切英后 s+空格打出三"）。
 
-    ★★ 判定要点（2026-09-15 第二次返修后）：
-    切换信号 = Shift 抬起时（按下过、期间**没按别的键**），无论当时 Ctrl/Alt 是否
-    按住——Shift 单击、Ctrl+Shift、Alt+Shift 都是"按一次切一次"：Windows 默认就用
-    Ctrl+Shift/Alt+Shift 切中英或键盘布局，用户很可能正是用组合键在切。旧版却把
-    "Ctrl/Alt 按住"当"不切"拦截掉 → 用户组合键切英时外挂毫无感知，ENG_SELF 停在
-    中文，Imm 又谎报中文 → 英文态照样裁决打固定词（用户报的"切英文也能打固定词"）。
-    现在组合键同样翻转，与真实输入法逐次对齐；临时大写仍由 _shift_with_key 排除。
+    ★★ 判定要点（2026-09-15 第三次返修后）：
+    切换信号 = **单颗** Shift 落下又抬起，期间**没按任何别的键**（包括另一颗 Shift）：
+      旧版只排除"非修饰键杂键"，左右 Shift 同时按下时第二颗 Shift（vk 0xA1）被当成
+      "修饰键"放行 → 第一颗抬起被误判成"单击切换"把 ENG_SELF 翻反（用户报的
+      "同时按左右 Shift 出现和之前一样的 bug"）。现用 _shift_down 集合按 vk 区分
+      左右两颗，长按重发事件（同一 vk 已在集合里）不重复计数：
 
-    与按住时长无关（慢单击也切）：去掉原 250ms 时长卡判定——有人按得慢，卡死就
-    永远切不回来（用户此前报的"词库消失"= ENG_SELF 卡死英文态）。
+        1. 第一颗 Shift 落下 → 记录按下时刻；
+        2. 第二颗 Shift 落下（左右同时按）→ 标记"按过别的键"，不算单击；
+        3. 任一颗抬起但另一颗还按着 → 不判切换；
+        4. 最后一颗抬起时若期间无杂键 → 才翻转 ENG_SELF。
+
+      长按不会误翻转（重发按下被忽略），慢单击照常切（不再按时长卡判定）。与 Ctrl/Alt
+      无关：Shift 单击、Ctrl+Shift、Alt+Shift 都是"按一次切一次"——Windows 默认就用
+      Ctrl+Shift/Alt+Shift 切中英或键盘布局，用户很可能正是用组合键在切。临时大写 /
+      Shift+Enter / Shift+方向键 由 _shift_with_key 排除。
     """
-    global _shift_down_t, _shift_with_key, ENG_SELF
+    global _shift_down_t, _shift_with_key, _shift_down, ENG_SELF
     try:
-        now = time.monotonic()
         if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
-            _shift_down_t = now
-            _shift_with_key = False
+            if vk in _shift_down:
+                return                    # 同一颗长按的重发事件，忽略（不重复计数）
+            if _shift_down:
+                # 已在按着另一颗 Shift → 左右同时按：算"按过别的键"，抬起时不切换
+                _shift_with_key = True
+            else:
+                _shift_down_t = time.monotonic()
+                _shift_with_key = False
+            _shift_down.add(vk)
             return
-        if wParam not in (WM_KEYUP, WM_SYSKEYUP) or not _shift_down_t:
+        if wParam not in (WM_KEYUP, WM_SYSKEYUP):
+            return
+        if vk in _shift_down:
+            _shift_down.discard(vk)
+        if _shift_down:
+            return                        # 另一颗 Shift 还按着 → 本次抬起不算"单击抬起"
+        if not _shift_down_t:
             return
         _shift_down_t = 0.0
         if _shift_with_key:
-            return                         # 按住期间打过别的键（临时大写 / 快捷键）≠ 切换
+            return                        # 期间按过别的键（第二颗 Shift / 临时大写 / 快捷键）≠ 切换
         ENG_SELF = not ENG_SELF
         buf_clear()
         log('Shift 单击/Ctrl|Alt+Shift 切中英：自维护英文态=%s' % ('开' if ENG_SELF else '关'))
@@ -784,7 +802,9 @@ HOOK_HANDLE = 0
 # 原则：单击（短按抬起、期间没按别的键）= 切换中/英，其余情况（按住打大写、组合键）不算。
 ENG_SELF = False            # 自维护的英文态标志（True=英文/放行）
 _shift_down_t = 0.0         # 当前 Shift 按下的时刻（0=没按着）
-_shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（临时大写 ≠ 切换）
+_shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（临时大写 / 第二颗 Shift ≠ 切换）
+_shift_down = set()         # 当前按着的 Shift 键集合（0xA0 左 / 0xA1 右，按 vk 区分）：
+                            #   左右同时按 = 第二颗落下时算"按过别的键"，不再误判成单击切换
 
 # ★ 组合键窗口：Alt+字母（PowerToys 重映射 Alt+WASD→方向键）这类组合尾巴的字母不当码。
 # PowerToys 吞掉物理 Alt+字母后注入方向键，残留/紧跟的字母可能已是普通 WM_KEYDOWN 且
@@ -888,7 +908,7 @@ def _hook_inner(nCode, wParam, lParam):
 
     # ★ Shift 键（按下/抬起都盯）：单击切换中英。一律透传不介入，只更新自维护语言标志
     if vk in (VK_SHIFT, 0xA0, 0xA1):
-        _track_shift_event(wParam)
+        _track_shift_event(wParam, vk)
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
     # ★ Alt/F10 类系统组合键（WM_SYSKEYDOWN）：内部的字母绝不是"组码"，清缓冲放行。
