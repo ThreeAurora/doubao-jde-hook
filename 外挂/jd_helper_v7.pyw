@@ -446,16 +446,22 @@ def _combo_recent():
 
 
 def _track_shift_event(wParam):
-    """盯 Shift 按下/抬起，识别「单击切换中英」并写入自维护标志 ENG_SELF。
+    """盯 Shift 按下/抬起，识别「切换中英」并写入自维护标志 ENG_SELF。
 
     为什么需要它：豆包这类输入法单击 Shift 切中英，但标准 Imm 转换模式查询
     （IMC_GETCONVERSIONMODE）常年谎报中文。若只靠查询判断，英文态下打的字母
     会被当成中文组码，空格一裁决就上屏固定词（用户报的"切英后 s+空格打出三"）。
 
-    单击判定：按住期间**没按别的键**、Ctrl/Alt 也没按 = 切换，与按住时长无关。
-    按住打大写字母时每个字母键都会把 _shift_with_key 置真，天然区分临时大写；
-    所以不再用时长卡"单击"——有人切换输入法时单击偏慢（>250ms），按时长判定
-    就永远切不回来，引擎卡死在自维护英文态、固定词全部失效（用户报的"词库消失"）。
+    ★★ 判定要点（2026-09-15 第二次返修后）：
+    切换信号 = Shift 抬起时（按下过、期间**没按别的键**），无论当时 Ctrl/Alt 是否
+    按住——Shift 单击、Ctrl+Shift、Alt+Shift 都是"按一次切一次"：Windows 默认就用
+    Ctrl+Shift/Alt+Shift 切中英或键盘布局，用户很可能正是用组合键在切。旧版却把
+    "Ctrl/Alt 按住"当"不切"拦截掉 → 用户组合键切英时外挂毫无感知，ENG_SELF 停在
+    中文，Imm 又谎报中文 → 英文态照样裁决打固定词（用户报的"切英文也能打固定词"）。
+    现在组合键同样翻转，与真实输入法逐次对齐；临时大写仍由 _shift_with_key 排除。
+
+    与按住时长无关（慢单击也切）：去掉原 250ms 时长卡判定——有人按得慢，卡死就
+    永远切不回来（用户此前报的"词库消失"= ENG_SELF 卡死英文态）。
     """
     global _shift_down_t, _shift_with_key, ENG_SELF
     try:
@@ -468,13 +474,10 @@ def _track_shift_event(wParam):
             return
         _shift_down_t = 0.0
         if _shift_with_key:
-            return                         # 按住期间按过别的键（临时大写 / 快捷键）≠ 切换
-        if (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000 or
-                user32.GetAsyncKeyState(VK_MENU) & 0x8000):
-            return                         # Ctrl/Alt+Shift 是切输入法布局，不参与
+            return                         # 按住期间打过别的键（临时大写 / 快捷键）≠ 切换
         ENG_SELF = not ENG_SELF
         buf_clear()
-        log('Shift 单击切换中英：自维护英文态=%s' % ('开' if ENG_SELF else '关'))
+        log('Shift 单击/Ctrl|Alt+Shift 切中英：自维护英文态=%s' % ('开' if ENG_SELF else '关'))
     except Exception:
         pass
 

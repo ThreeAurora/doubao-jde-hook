@@ -268,17 +268,25 @@ m._shift_with_key = True                     # 与真实 _hook_inner 的标记�
 press(SHIFT_L, down=False)
 check('★ Shift+字母临时大写不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
 
-# 14e Ctrl/Alt 按住时 Shift 抬起是切输入法布局 → 不翻转
+# 14e ★★ Ctrl+Shift / Alt+Shift 组合（Windows 默认切中英/布局方式）→ 照样翻转 ENG_SELF
+#（旧版把"Ctrl/Alt 按住"当"不切"拦截，而用户很可能正是用 Ctrl+Shift / Alt+Shift 切英：
+#  切完外挂毫无感知 → 英文态照样裁决打固定词。现在组合键每按一次也翻转一次，与输入法对齐）
 reset()
 m.ENG_SELF = False
 m._shift_down_t = 0.0
 m._shift_with_key = False
+press(CTRL_L)                                # Ctrl 按住（修饰键，不参与 Shift 的临时大写标记）
 press(SHIFT_L)
-_orig_gak2 = m.user32.GetAsyncKeyState
-m.user32.GetAsyncKeyState = lambda k: 0x8000 if k == m.VK_CONTROL else 0    # 模拟 Ctrl 按住
+press(SHIFT_L, down=False)                   # Ctrl 按住时 Shift 抬起 = Ctrl+Shift 切换
+check('★ Ctrl+Shift 组合切换：翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+reset()
+m.ENG_SELF = False
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(0xA4)                                  # Alt 按住（Alt+Shift = 切输入语言）
+press(SHIFT_L)
 press(SHIFT_L, down=False)
-check('★ Ctrl+Shift 不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
-m.user32.GetAsyncKeyState = _orig_gak2
+check('★ Alt+Shift 组合切换：翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
 
 # 14f ★★ 用户原始复现：单击 Shift 切英 → s → 空格 → 不得上屏"三"（Imm 谎报中文也不怕）
 reset()
