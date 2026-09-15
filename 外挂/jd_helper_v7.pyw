@@ -93,8 +93,9 @@ SPACE_MAX_LEN = 3          # 空格只在 1~3 键裁决；4 键空格归豆包
 DIGIT_MAX_LEN = 2          # 数字 1/2/3 只在 1~2 键时选码表
 SEMI_LEN_OK = (1, 2, 4)    # ; ' 在 1/2/4 键时选码表②③
 COMMIT_MODE = 'paste'      # 'paste' 剪贴板粘贴（默认）/ 'direct' Unicode 直发
-COMMIT_PRE_BS_DELAY = 0.012   # 退格后、粘贴前的间隔（留给 IME 收起组合态）
+COMMIT_PRE_BS_DELAY = 0.05    # 退格后、粘贴前的间隔（留足时间让输入法彻底收起组合态）
 COMMIT_POST_DELAY = 0.03      # 粘贴后的观察间隔
+BACKSPACE_GAP = 0.012         # 逐对退格之间的间隙（防止批量退格在应用队列里滞留）
 
 # ★ 剪贴板借用相关的两个时间参数（修"粘出旧剪贴板内容"那个 bug 用的，别乱调小）
 # CLIP_SETTLE 只在"两次命中固定词间隔 < 120ms"时才真的生效等待；人手打字一般 200ms+
@@ -380,12 +381,12 @@ def send_keys_batch(events):
     user32.SendInput(len(arr), ctypes.byref(arr), ctypes.sizeof(INPUT))
 
 
-def send_backspaces(n):
-    ev = []
+def send_backspaces(n, gap=BACKSPACE_GAP):
+    """逐对退格（down+up）+ 短间隙：让输入法逐字处理，避免批量退格在
+    应用队列里滞留、紧接的粘贴被后来到达的退格误删或吞掉。"""
     for _ in range(n):
-        ev.append((VK_BACK, None, 0))
-        ev.append((VK_BACK, None, KEYEVENTF_KEYUP))
-    send_keys_batch(ev)
+        send_keys_batch([(VK_BACK, None, 0), (VK_BACK, None, KEYEVENTF_KEYUP)])
+        time.sleep(gap)
 
 
 def send_text(s):
