@@ -329,6 +329,30 @@ r = press(SPACE)
 check('★ 无组合：df+空格照常命中', r == 1 and committed() == [('commit', '地方', 2)],
       str(sent))
 
+# 14k ★★ 外挂自己上屏注入（退格/直发）不得刷新组合窗口——命中固定词后紧跟打字必须正常
+#（上一版"任何注入键都刷新窗口"，导致命中后 250ms 内继续打的组码被误清 → 反应迟钝、
+#  偶发打豆包默认码、;'失灵。已修：只有光标移动类注入才刷新窗口。）
+reset()
+m._combo_t = 0.0
+press(0x08, injected=True)                  # 外挂上屏注入的退格（SendInput）—不得激活窗口
+press(0x44)                                 # 紧跟打字 d
+check('★ 注入退格不刷新窗口：d 照常入缓冲', m.buf_get() == ['d'], str(m.buf_get()))
+press(0x46)
+press(SPACE)                                # df+空格照常裁决命中
+check('★ 注入退格后 df+空格照常命中', committed() == [('commit', '地方', 2)], str(sent))
+
+# 14l ★★ 只有光标移动类注入才刷新窗口（方向键刷新=PowerToys 场景兜底仍在）
+reset()
+m._combo_t = 0.0
+press(LEFT, injected=True)                  # 注入方向键 → 激活组合窗口
+press(0x41)                                 # 窗口内字母不当码
+check('★ 方向键注入仍刷新窗口：a 不当码', m.buf_get() == [], str(m.buf_get()))
+press(0x50)                                 # p 也在窗口内 → 继续不当码
+check('★ 窗口内的 p 也不当码', m.buf_get() == [], str(m.buf_get()))
+time.sleep(0.3)                             # 等窗口过期
+press(0x44); press(0x46)                    # 窗口过期后恢复正常
+check('★ 窗口过期后 df 照常入缓冲', m.buf_get() == ['d', 'f'], str(m.buf_get()))
+
 # 15 ★ 修饰键按下时的字母组合（Ctrl+C / Alt+F）不进缓冲，原样透传
 reset()
 press(A)                             # 先有一个正常字母在缓冲里

@@ -234,6 +234,10 @@ SMTO_ABORTIFHUNG = 0x0002
 LANGID_CHS = 0x0804
 WM_SYSKEYUP = 0x0105
 
+# 光标移动类键（PowerToys 把 Alt+WASD 重映射成它们的注入目标）：
+# 只有这类注入才刷新"组合窗口"，外挂自己上屏注入的退格/字符绝不刷新（防误伤连续打字）。
+CURSOR_KEYS = (0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28)   # PgUp PgDn End Home ← ↑ → ↓
+
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 imm32 = ctypes.WinDLL('imm32', use_last_error=True)
@@ -851,12 +855,15 @@ def hook_proc(nCode, wParam, lParam):
 def _hook_inner(nCode, wParam, lParam):
     global last_fg, _combo_t
     kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-    if kb.flags & LLKHF_INJECTED:
-        # 其他程序注入的键（PowerToys/AutoHotkey 发来的方向键…）：不介入，只记组合活动时刻
-        _combo_t = time.monotonic()
-        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
-
     vk = kb.vkCode
+    if kb.flags & LLKHF_INJECTED:
+        # 注入的键：不介入。只对"光标移动类"刷新组合窗口——PowerToys 把 Alt+WASD
+        # 吃掉后注入方向键，紧跟的残留字母靠 _combo_recent() 兜底不当码。
+        # 外挂自己上屏注入的退格/字符**不**刷新窗口，否则命中固定词后的 250ms 内
+        # 用户继续打的组码会被误清（"反应迟钝 / 偶发打豆包默认码 / ;'失灵"的根因）。
+        if vk in CURSOR_KEYS:
+            _combo_t = time.monotonic()
+        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
     # ★ Shift 键（按下/抬起都盯）：单击切换中英。一律透传不介入，只更新自维护语言标志
     if vk in (VK_SHIFT, 0xA0, 0xA1):
