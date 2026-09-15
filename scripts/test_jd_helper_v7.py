@@ -414,6 +414,31 @@ except Exception as e:
     check('★ 回调异常被吞，不抛到系统', False, repr(e))
 m.buf_push = orig_push
 
+# ---- 21k 托盘切换：set_commit_mode + 写回 AppData 记忆文件（用临时目录隔离，不碰真实文件） ----
+import tempfile
+
+_orig_mem = m.MEMORY_FILE
+_tmp = tempfile.mkdtemp(prefix='jd_test_cfg_')
+m.MEMORY_FILE = os.path.join(_tmp, 'config.txt')
+
+# 21k-1 不存在的记忆文件 -> 切换后自动创建
+m.COMMIT_MODE = 'paste'
+ret = m.set_commit_mode('direct')
+mem_ok = os.path.exists(m.MEMORY_FILE) and open(m.MEMORY_FILE, encoding='utf-8').read().strip() == 'direct'
+check('★ 托盘切换：direct 落地到 AppData 记忆文件', ret == 'direct' and mem_ok, m.MEMORY_FILE)
+
+# 21k-2 已有旧值 -> 覆盖为新选择
+m.set_commit_mode('paste')
+mem_ok = os.path.exists(m.MEMORY_FILE) and open(m.MEMORY_FILE, encoding='utf-8').read().strip() == 'paste'
+check('★ 托盘切换：往返切到 paste 并覆盖记忆', m.COMMIT_MODE == 'paste' and mem_ok, m.MEMORY_FILE)
+
+# 21k-3 非法值 -> 拒绝，保持当前
+before = m.COMMIT_MODE
+m.set_commit_mode('乱写')
+check('★ 托盘切换：非法值被拒绝', m.COMMIT_MODE == before, m.COMMIT_MODE)
+
+m.MEMORY_FILE = _orig_mem
+
 print()
 if FAILS:
     print('失败 %d 项: %s' % (len(FAILS), FAILS))

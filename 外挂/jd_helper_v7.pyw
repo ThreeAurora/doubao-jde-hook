@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
+r"""
 简单鹤外挂 for 豆包输入法 (jd_helper) v7 —— 透传版（回归可用形态）
 =====================================================================
 豆包一个字节都不动。外挂在键盘上旁听，平时只看不动：
@@ -23,10 +23,17 @@
 英文态 100% 透传。查询失败一律按中文处理。没有开关：挂上即生效，想停就退出进程。
 
 上屏方式 COMMIT_MODE：
-    'paste'  = 剪贴板 + Ctrl+V（默认）。Chromium/Electron 应用（ZCode、Electron 聊天框）
-               在 IME 组合态未结束时会把注入的 Unicode 字符吞掉（先出现再消失），
-               粘贴走应用自身的处理管线，不受影响。
-    'direct' = SendInput Unicode 直发（部分终端/原生控件上更稳）。
+        'direct' = SendInput Unicode 直发（默认，不碰剪贴板，Ditto 这类剪贴板
+               历史工具不会记任何东西）。
+        'paste'  = 剪贴板 + Ctrl+V。Chromium/Electron 应用（ZCode、Electron 聊
+               天框）在 IME 组合态未结束时会把注入的 Unicode 字符吞掉（先出现
+               再消失），粘贴走应用自身的处理管线，不受影响。
+        ★ 两者可运行时切换：右键任务栏右下角的托盘图标（深青底白「鹤」字），
+          点「上屏方式」菜单即切。切换的选择会记到系统配置目录
+          %APPDATA%\豆包简单鹤\config.txt，下次启动保持（记忆优先于旁边的设置.txt）。
+
+    托盘：自身不建可见窗口，但会在系统托盘区常驻一个图标（双击看运行状态）；
+          右键菜单 = 切换上屏方式 / 关闭服务。无窗口不慌，这就是它全部的外挂界面。
 
 安全：所有 API 显式 64 位原型（历史上漏 argtypes 导致过指针截断 → 全局键盘卡死）；
       回调异常有保险丝，超限自动摘钩退出，输入管线立刻恢复。
@@ -107,6 +114,17 @@ CLIP_RESTORE_DELAY = 2.5      # 最后一次粘贴之后过这么久，才把剪
 CONFIG_FILE = '设置.txt'      # 放在程序旁边；改完重启外挂生效
 CONFIG_FOUND = None           # 实际读到的配置文件路径（None = 没找到，用默认）
 
+
+def _memory_file():
+    r"""上屏方式记忆文件：进系统配置文件夹（一般路径
+    C:\Users\<你>\AppData\Roaming\豆包简单鹤\config.txt）。
+    用户要求切换的记忆不落在程序旁边/别处新生文件，统一放这个文件夹。"""
+    base = os.environ.get('APPDATA', '') or os.path.expanduser('~')
+    return os.path.join(base, '豆包简单鹤', 'config.txt')
+
+
+MEMORY_FILE = None
+
 _CFG_KEYS = {
     '上屏方式': 'commit_mode',
     '粘贴最小间隔': 'clip_settle',
@@ -153,21 +171,34 @@ def _apply_config(cfg):
             CLIP_RESTORE_DELAY = num
 
 
+def _load_memory_mode():
+    """读 AppData 里的上屏方式记忆（上次托盘切换的选择，优先级最高）。"""
+    global COMMIT_MODE, MEMORY_FILE
+    MEMORY_FILE = _memory_file()
+    try:
+        with open(MEMORY_FILE, 'r', encoding='utf-8-sig') as f:
+            v = f.read().strip().lower()
+    except (OSError, IOError):
+        return
+    if v in ('paste', 'direct'):
+        COMMIT_MODE = v
+
+
 def _load_config():
-    """读程序旁边的 设置.txt。文件不存在就静默用默认值。"""
+    """启动读配置：旁边的 设置.txt 打底，AppData 的记忆（上次切换）覆盖优先。"""
     global CONFIG_FOUND
     path = os.path.join(_HERE, CONFIG_FILE)
-    if not os.path.exists(path):
-        return
-    try:
-        with open(path, 'r', encoding='utf-8-sig') as f:
-            _apply_config(_parse_config(f.read()))
-        CONFIG_FOUND = path
-    except Exception as e:
+    if os.path.exists(path):
         try:
-            log('设置文件读取失败: %r' % e)
-        except Exception:
-            pass
+            with open(path, 'r', encoding='utf-8-sig') as f:
+                _apply_config(_parse_config(f.read()))
+            CONFIG_FOUND = path
+        except Exception as e:
+            try:
+                log('设置文件读取失败: %r' % e)
+            except Exception:
+                pass
+    _load_memory_mode()          # 记忆 > 设置.txt > 默认(direct)
 RELOAD_SECS = 2            # 词库热重载检查间隔
 BUF_TIMEOUT = 4.0          # 缓冲超时（秒）
 EXCEPTION_LIMIT = 20       # 回调异常保险丝
@@ -176,6 +207,14 @@ LOG_PATH = os.environ.get('TEMP', '') or '.'
 if not os.path.isdir(LOG_PATH):
     LOG_PATH = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(LOG_PATH, 'jd_helper.log')
+
+# ---------------- 托盘图标区 ----------------
+ICON_FILE = 'icon.ico'                      # 打包后内嵌在 exe 里；源码运行时放脚本旁边
+TRAY_WM = 0x800 + 30                        # 托盘回调消息号（WM_APP + 30）
+MENU_PASTE, MENU_DIRECT, MENU_QUIT = 1001, 1002, 1004
+TRAY_HWND = None                            # 隐藏窗口句柄
+TRAY_ICON = None                            # 已加载的图标句柄
+TRAY_ADDED = False
 
 # ---------------- 常量 ----------------
 WH_KEYBOARD_LL = 13
@@ -197,6 +236,79 @@ LANGID_CHS = 0x0804
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 imm32 = ctypes.WinDLL('imm32', use_last_error=True)
+shell32 = ctypes.WinDLL('shell32', use_last_error=True)
+
+# ---------------- 托盘：NOTIFYICONDATAW / 菜单 / WNDCLASSEXW ----------
+NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 0x10
+NIIF_INFO = 1
+WM_RBUTTONUP, WM_LBUTTONDBLCLK, WM_NULL, WM_DESTROY = 0x0205, 0x0203, 0, 0x0002
+WM_APP_BASE = 0x800
+MF_STRING, MF_SEPARATOR, MF_CHECKED, MF_GRAYED = 0x0, 0x800, 0x8, 0x1
+TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
+IMAGE_ICON, LR_LOADFROMFILE, LR_DEFAULTSIZE = 1, 0x10, 0x40
+CW_USEDEFAULT = 0x80000000
+MB_OK, MB_ICONINFORMATION = 0x0, 0x40
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    """右键托盘通知结构（Vista 及以上布局）。"""
+    _fields_ = [
+        ('cbSize', wintypes.DWORD),
+        ('hWnd', wintypes.HWND),
+        ('uID', wintypes.UINT),
+        ('uFlags', wintypes.UINT),
+        ('uCallbackMessage', wintypes.UINT),
+        ('hIcon', wintypes.HICON),
+        ('szTip', ctypes.c_wchar * 128),
+        ('dwState', wintypes.DWORD),
+        ('dwStateMask', wintypes.DWORD),
+        ('szInfo', ctypes.c_wchar * 256),
+        ('uTimeoutOrVersion', wintypes.UINT),
+        ('szInfoTitle', ctypes.c_wchar * 64),
+        ('dwInfoFlags', wintypes.DWORD),
+        ('guidItem', ctypes.c_byte * 16),
+        ('hBalloonIcon', wintypes.HICON),
+    ]
+
+
+def tray_nid(hwnd, hicon, tip, info='', title=''):
+    nid = NOTIFYICONDATAW()
+    nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+    nid.hWnd = hwnd
+    nid.uID = 1
+    if hicon:
+        nid.uFlags |= NIF_ICON
+        nid.hIcon = hicon
+    if tip:
+        nid.uFlags |= NIF_TIP
+        nid.szTip = tip
+    if info:
+        nid.uFlags |= NIF_INFO
+        nid.szInfo = info
+        nid.szInfoTitle = title
+        nid.dwInfoFlags = NIIF_INFO
+    nid.uCallbackMessage = TRAY_WM
+    nid.uFlags |= NIF_MESSAGE
+    return nid
+
+
+shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                              ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.LoadImageW.restype = wintypes.HANDLE
+user32.DestroyIcon.argtypes = [wintypes.HICON]
+user32.CreatePopupMenu.restype = wintypes.HMENU
+user32.CreatePopupMenu.argtypes = []
+user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_size_t,
+                              wintypes.LPCWSTR]
+user32.AppendMenuW.restype = wintypes.BOOL
+user32.TrackPopupMenu.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                  ctypes.c_void_p]
+user32.TrackPopupMenu.restype = wintypes.BOOL
+user32.DestroyMenu.argtypes = [wintypes.HMENU]
 
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 user32.SetWindowsHookExW.restype = ctypes.c_ssize_t
@@ -772,6 +884,236 @@ def table_ready_or_false():
     return TABLE_READY
 
 
+# ---------------- 托盘图标（常驻界面） ----------------
+WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                             wintypes.WPARAM, wintypes.LPARAM)
+
+
+class WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [
+        ('cbSize', wintypes.UINT),
+        ('style', wintypes.UINT),
+        ('lpfnWndProc', WNDPROC),
+        ('cbClsExtra', ctypes.c_int),
+        ('cbWndExtra', ctypes.c_int),
+        ('hInstance', wintypes.HINSTANCE),
+        ('hIcon', wintypes.HICON),
+        ('hCursor', wintypes.HANDLE),
+        ('hbrBackground', wintypes.HBRUSH),
+        ('lpszMenuName', wintypes.LPCWSTR),
+        ('lpszClassName', wintypes.LPCWSTR),
+        ('hIconSm', wintypes.HICON),
+    ]
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
+
+
+user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
+user32.RegisterClassExW.restype = wintypes.ATOM
+user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                   wintypes.DWORD, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                   ctypes.c_void_p, wintypes.HINSTANCE, ctypes.c_void_p]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                  wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_ssize_t
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
+user32.GetCursorPos.restype = wintypes.BOOL
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                wintypes.WPARAM, wintypes.LPARAM]
+user32.PostMessageW.restype = wintypes.BOOL
+# 托盘消息循环：不声明 argtypes 时 64 位 MSG* 指针会被截断成 32 位直接访问冲突秒退
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND,
+                               wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.TranslateMessage.restype = wintypes.BOOL
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
+user32.PostQuitMessage.argtypes = [ctypes.c_int]
+user32.PostQuitMessage.restype = None
+user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                               wintypes.UINT]
+user32.MessageBoxW.restype = ctypes.c_int
+
+
+def tray_tip():
+    mode = '直发' if COMMIT_MODE == 'direct' else '粘贴'
+    return '简单鹤外挂 v7 · %s上屏（右键切换）' % mode
+
+
+def _tray_icon_path():
+    p = os.path.join(_resource_dir(), ICON_FILE)
+    return p if os.path.exists(p) else None
+
+
+def _tray_load_icon():
+    global TRAY_ICON
+    path = _tray_icon_path()
+    if not path:
+        return None
+    h = user32.LoadImageW(None, path, IMAGE_ICON, 0, 0,
+                          LR_LOADFROMFILE | LR_DEFAULTSIZE)
+    if h:
+        TRAY_ICON = h
+    else:
+        log('托盘图标加载失败')
+    return h
+
+
+def _tray_add():
+    """注册隐藏窗口 + 向系统托盘加图标。失败只记日志，不影响外挂本体。"""
+    global TRAY_HWND, TRAY_ADDED, _tray_wndproc
+    try:
+        hicon = _tray_load_icon()
+        if not hicon:
+            return False
+        hinst = kernel32.GetModuleHandleW(None)
+        wc = WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+        # ★ 回调对象必须挂在模块级变量上防垃圾回收：只放局部变量的话函数一返回
+        #   回调包装就被销毁，Windows 里只剩悬空函数指针，explorer 一发托盘消息
+        #   （如气泡提示）就访问冲突 → 进程秒退、无任何日志。
+        _tray_wndproc = WNDPROC(_wnd_proc)
+        wc.lpfnWndProc = _tray_wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = 'JDDictHelperTrayCls'
+        if not user32.RegisterClassExW(ctypes.byref(wc)):
+            return False
+        hwnd = user32.CreateWindowExW(0, 'JDDictHelperTrayCls', None, 0,
+                                      0, 0, 0, 0, None, None, hinst, None)
+        if not hwnd:
+            return False
+        TRAY_HWND = hwnd
+        ok = shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(tray_nid(hwnd, hicon, tray_tip())))
+        if ok:
+            TRAY_ADDED = True
+            log('托盘图标已加入（%s 上屏）' % ('直发' if COMMIT_MODE == 'direct' else '粘贴'))
+            _tray_balloon('简单鹤外挂已在运行',
+                          '已常驻右下角托盘。右键图标可切换上屏方式或关闭。')
+        else:
+            log('托盘图标加入失败 err=%d' % ctypes.get_last_error())
+        return ok
+    except Exception as e:
+        log('托盘启动异常: %r' % e)
+        return False
+
+
+def _tray_update():
+    """切换上屏方式后刷新悬浮提示。"""
+    if TRAY_HWND and TRAY_ADDED:
+        shell32.Shell_NotifyIconW(NIM_MODIFY,
+                                  ctypes.byref(tray_nid(TRAY_HWND, TRAY_ICON, tray_tip())))
+
+
+def _tray_balloon(title, msg):
+    if not TRAY_HWND or not TRAY_ADDED:
+        return
+    shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(
+        tray_nid(TRAY_HWND, TRAY_ICON, tray_tip(), msg, title)))
+
+
+def _tray_remove():
+    global TRAY_ADDED
+    if TRAY_HWND and TRAY_ADDED:
+        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(tray_nid(TRAY_HWND, None, '')))
+        TRAY_ADDED = False
+    if TRAY_ICON:
+        user32.DestroyIcon(TRAY_ICON)
+
+
+def _save_config_mode(mode):
+    r"""把上屏方式记到 AppData 记忆文件（%APPDATA%\豆包简单鹤\config.txt）。
+    不碰旁边的 设置.txt：切换的记忆统一放系统配置目录，程序旁不新生文件。"""
+    try:
+        os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
+        with open(MEMORY_FILE, 'w', encoding='utf-8') as f:
+            f.write(mode)
+        return True
+    except Exception as e:
+        try:
+            log('上屏方式记忆写入失败: %r' % e)
+        except Exception:
+            pass
+        return False            # 写失败不致命：本次切换依然生效，只是重启后不保持
+
+
+def set_commit_mode(mode):
+    """运行时切换上屏方式（粘贴/直发），并记到 AppData 保持。"""
+    global COMMIT_MODE
+    if mode not in ('paste', 'direct'):
+        return COMMIT_MODE
+    if mode != COMMIT_MODE:
+        COMMIT_MODE = mode
+        _save_config_mode(mode)
+        log('上屏方式切换为 %s' % mode)
+    _tray_update()
+    return COMMIT_MODE
+
+
+def _tray_status():
+    txt = ('当前上屏方式：%s\n'
+           '词表：%d 码\n'
+           '模式：%s\n'
+           '日志：%s\n\n'
+           '右键图标可切换上屏方式或关闭服务。'
+           % ('直发（不碰剪贴板）' if COMMIT_MODE == 'direct' else '粘贴（用剪贴板）',
+              len(TABLE_ALL),
+              'exe 打包' if getattr(sys, 'frozen', False) else '源码',
+              LOG_PATH))
+    user32.MessageBoxW(None, txt, '简单鹤外挂', MB_OK | MB_ICONINFORMATION)
+
+
+def _tray_menu():
+    """右键弹菜单；返回是否请求退出。"""
+    global _want_quit
+    pt = POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    menu = user32.CreatePopupMenu()
+    cur = COMMIT_MODE
+    user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if cur == 'paste' else 0),
+                       MENU_PASTE, '上屏方式：粘贴上屏（用剪贴板，兼容最好）')
+    user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if cur == 'direct' else 0),
+                       MENU_DIRECT, '上屏方式：直发上屏（不碰剪贴板，Ditto 不记录）')
+    user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+    user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, '关闭服务（退出，豆包恢复原生）')
+    user32.SetForegroundWindow(TRAY_HWND)
+    cmd = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                pt.x, pt.y, 0, TRAY_HWND, None)
+    user32.PostMessageW(TRAY_HWND, WM_NULL, 0, 0)
+    user32.DestroyMenu(menu)
+    if cmd == MENU_PASTE:
+        set_commit_mode('paste')
+    elif cmd == MENU_DIRECT:
+        set_commit_mode('direct')
+    elif cmd == MENU_QUIT:
+        _want_quit = True
+
+
+_want_quit = False
+_tray_wndproc = None          # 窗口过程回调的全局持有引用（防 GC 导致悬空指针）
+
+
+def _wnd_proc(hwnd, msg, wp, lp):
+    if msg == TRAY_WM:
+        ev = lp & 0xFFFF
+        if ev == WM_RBUTTONUP:
+            _tray_menu()
+        elif ev == WM_LBUTTONDBLCLK:
+            _tray_status()
+        return 0
+    if msg == WM_DESTROY:
+        user32.PostQuitMessage(0)
+        return 0
+    return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+
 def main():
     global HOOK_HANDLE
     log('===== v7 启动 pid=%d (COMMIT=%s, 空格1~%d, 数字1~%d, 保险丝=%d) =====' %
@@ -799,9 +1141,19 @@ def main():
         sys.exit(1)
     log('钩子已装；字母全透传，裁决键才介入')
 
+    _tray_add()                      # 常驻托盘图标（失败不影响外挂本体）
+
+    # 托盘消息循环：GetMessage 取到消息后必须 Translate + Dispatch，
+    # 否则托盘窗口过程（右键菜单/双击状态窗）永远收不到消息。
     msg = wintypes.MSG()
-    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-        pass
+    while not _want_quit:
+        ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+        if ret <= 0:                 # 0 = 收到 WM_QUIT；-1 = 出错
+            break
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+    _tray_remove()
+    log('外挂已退出')
 
 
 if __name__ == '__main__':
