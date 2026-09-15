@@ -288,6 +288,37 @@ press(SHIFT_L)
 press(SHIFT_L, down=False)
 check('★ Alt+Shift 组合切换：翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
 
+# 14m ★★ Shift+Enter 换行不得翻转（用户最新复现：Shift+Enter 后挂与输入法不同步，
+# 必须把豆包切到英文才打得动中文固定词）。根因：旧版靠 GetAsyncKeyState(Shift) 实时
+# 查询标记"杂键"，Shift+Enter 快速连按时异步键状态读不准，被误判成"单击切换"把
+# ENG_SELF 翻反。现改为事件驱动：Shift 按住窗口内任何非 Shift/Ctrl/Alt/Win 键都算杂键。
+reset()
+m.ENG_SELF = True                            # 假设正处于英文态（豆包英文）
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)                               # Shift down
+press(0x0D)                                  # Enter down（Shift+Enter 换行）→ 自动标杂键
+press(0x0D, down=False)                      # Enter up
+press(SHIFT_L, down=False)                   # Shift up → 不得翻转
+check('★ Shift+Enter 换行不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+# 且 Shift+Enter 之后单击 Shift 仍能正常切回（切换能力不受损）
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+press(SHIFT_L, down=False)
+check('★ Shift+Enter 后单击 Shift 仍可切回', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 14n Shift+方向键（选中文本等）同样不翻转
+reset()
+m.ENG_SELF = True
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+press(0x25)                                  # Shift+左箭头（窗口内杂键）
+press(0x25, down=False)
+press(SHIFT_L, down=False)
+check('★ Shift+方向键不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+
 # 14f ★★ 用户原始复现：单击 Shift 切英 → s → 空格 → 不得上屏"三"（Imm 谎报中文也不怕）
 reset()
 m.ENG_SELF = False

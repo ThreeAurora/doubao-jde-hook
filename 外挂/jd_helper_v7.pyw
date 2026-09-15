@@ -856,9 +856,27 @@ def hook_proc(nCode, wParam, lParam):
 
 
 def _hook_inner(nCode, wParam, lParam):
-    global last_fg, _combo_t
+    # ★ global 必须有 _shift_with_key：下方"Shift 窗口内杂键"标记要在模块级生效，
+    # 否则赋值会被 Python 当成函数局部变量，永远写不进模块标志——旧版就是这样
+    # （GetAsyncKeyState 段同样失效），导致 Shift+Enter/Shift+字母"临时大写不翻"
+    # 一直没真正工作，快速连按就被误判成"单击切换"把 ENG_SELF 翻反。
+    global last_fg, _combo_t, _shift_with_key
     kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
     vk = kb.vkCode
+
+    # ★★ Shift 按住窗口内的"杂键"标记（放最前，事件驱动，不依赖 GetAsyncKeyState）：
+    # 只要正处于"Shift 按下→抬起"窗口内，进来的键不是 Shift/Ctrl/Alt/Win 本身，
+    # 就算 Shift 期间的杂键（临时大写、Shift+Enter 换行、Shift+方向键…）→ Shift 抬起
+    # 时**不算**"单击切换"。
+    # 为什么不再用 GetAsyncKeyState(VK_SHIFT)：Shift+Enter 这类快速连续按键时异步键状态
+    # 经常读不到/被输入法吞（用户实测：Shift+Enter 换行会把 ENG_SELF 翻反 → 必须把豆包
+    # 切到英文才打得动中文固定词）。事件驱动用"Shift 确实按下过且没抬起"这条自维护线索，
+    # 任何事件（含注入、含 keyup、含 SYSKEYDOWN）都逃不过标记。
+    if _shift_down_t and vk not in (VK_SHIFT, 0xA0, 0xA1,
+                                    VK_CONTROL, 0xA2, 0xA3,
+                                    VK_MENU, 0xA4, 0xA5, 0x5B, 0x5C):
+        _shift_with_key = True
+
     if kb.flags & LLKHF_INJECTED:
         # 注入的键：不介入。只对"光标移动类"刷新组合窗口——PowerToys 把 Alt+WASD
         # 吃掉后注入方向键，紧跟的残留字母靠 _combo_recent() 兜底不当码。
@@ -892,15 +910,6 @@ def _hook_inner(nCode, wParam, lParam):
     # 修饰键一律透传（Ctrl+C / Alt+Tab / Shift+A … 一律不碰）
     if vk in (VK_CONTROL, VK_MENU, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C):
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
-
-    # 按住 Shift 时按了别的键 → 这次 Shift 是临时大写，不算切换（抬起时不翻转）
-    try:
-        if (user32.GetAsyncKeyState(VK_SHIFT) & 0x8000) or \
-           (user32.GetAsyncKeyState(0xA0) & 0x8000) or \
-           (user32.GetAsyncKeyState(0xA1) & 0x8000):
-            _shift_with_key = True
-    except Exception:
-        pass
 
     if DEBUG:
         log('key %02X buf=%s' % (vk, ''.join(buf_get())))
