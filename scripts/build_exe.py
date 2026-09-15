@@ -29,6 +29,8 @@ REL_DIR = os.path.join(ROOT, 'release', 'v7-外挂-透传版')
 BUILD = r'E:\CCSpace\cache\tmp\jd_exe_build'
 # 用哪个 Python 来打包（需要该环境里已装 PyInstaller）
 BUILD_PY = r'E:\miniconda3\python.exe'
+EXE_NAME = '豆包简单鹤'       # exe 文件名（用户双击看到的名字）
+ICON_PATH = os.path.join(ROOT, '外挂', 'icon.ico')   # exe 文件图标 + 托盘图标
 
 
 def md5(path):
@@ -76,12 +78,20 @@ def main():
     # 注意：这里刻意不加 --clean。--clean 会去批量清 PyInstaller 的全局 bincache，
     # 在受管环境里会撞上"批量删除确认"而中断打包。要重建就删掉 BUILD 目录即可。
     cmd = [BUILD_PY, '-m', 'PyInstaller', '--onefile', '--noconsole',
-           '--noconfirm', '--name', 'jd_helper',
+           '--noconfirm', '--name', EXE_NAME,
            '--distpath', os.path.join(BUILD, 'dist'),
            '--workpath', os.path.join(BUILD, 'work'),
            '--specpath', os.path.join(BUILD, 'spec')]
     if dict_path:
         cmd += ['--add-data', dict_path + os.pathsep + '.']
+    # 托盘图标：打包内嵌，运行时从 _MEIPASS 取出加载到系统托盘；
+    # 同时用 --icon 把它做成 exe 文件本身的图标（资源管理器里看得见）
+    if os.path.exists(ICON_PATH):
+        print('      内嵌图标 ->', ICON_PATH)
+        cmd += ['--add-data', ICON_PATH + os.pathsep + '.']
+        cmd += ['--icon', ICON_PATH]          # exe 文件图标
+    else:
+        print('      [!] 没找到托盘图标 icon.ico：exe 将无托盘图标')
     cmd.append(entry)
     print('[2/4] 打包中 ...')
     r = subprocess.run(cmd, cwd=entry_dir)
@@ -89,13 +99,13 @@ def main():
         print('[X] PyInstaller 失败，返回码', r.returncode)
         return 1
 
-    built = os.path.join(BUILD, 'dist', 'jd_helper.exe')
+    built = os.path.join(BUILD, 'dist', EXE_NAME + '.exe')
     if not os.path.exists(built):
         print('[X] 没找到产物:', built)
         return 1
 
     os.makedirs(REL_DIR, exist_ok=True)
-    dst = os.path.join(REL_DIR, 'jd_helper.exe')
+    dst = os.path.join(REL_DIR, EXE_NAME + '.exe')
     shutil.copyfile(built, dst)
     print('[3/4] 产物 ->', dst)
 
