@@ -185,6 +185,7 @@ LLKHF_INJECTED = 0x10
 VK_BACK, VK_RETURN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_ESCAPE, VK_SPACE = \
     0x08, 0x0D, 0x10, 0x11, 0x12, 0x1B, 0x20
 VK_V = 0x56
+VK_CAPITAL = 0x14
 KEYEVENTF_UNICODE, KEYEVENTF_KEYUP = 0x0004, 0x0002
 
 WM_IME_CONTROL = 0x021
@@ -237,27 +238,66 @@ _load_config()
 
 
 # ---------------- 真实中英态查询 ----------------
+_ime_log_at = 0.0
+
+
+def _ime_trace(**kw):
+    """把一次中英判定的现场节流写日志（1 秒一条），排查"英文态仍介入"用。"""
+    global _ime_log_at
+    import time as _t
+    now = _t.monotonic()
+    if now - _ime_log_at < 1.0:
+        return
+    _ime_log_at = now
+    try:
+        log('[中英判定] caps=%s shift=%s 结论=%s %s'
+            % (kw.get('caps', 0), kw.get('shift', 0),
+               '中文(介入)' if kw['verdict'] else '英文(放行)', kw.get('extra', '')))
+    except Exception:
+        pass
+
+
 def ime_chinese():
-    """前台窗口的 IME 现在是不是中文态。查询失败一律按中文处理（不误伤中文输入）。"""
+    """前台窗口的 IME 现在是不是中文态。查询失败一律按中文处理（不误伤中文输入）。
+    ★ 物理键兜底：豆包这类输入法的 Shift/CapsLock 中英切换未必反映到标准 IME
+    转换模式（Imm 查询到的可能一直是中文），所以先在物理层判英文：按住 Shift、
+    或 Caps Lock 已锁定 = 英文/大写输入，直接不介入。"""
+    caps = user32.GetKeyState(VK_CAPITAL) & 1
+    shift = bool(user32.GetAsyncKeyState(VK_SHIFT) & 0x8000)
+    if caps:
+        _ime_trace(caps=caps, shift=shift, verdict=False, extra='CapsLock 锁定')
+        return False
+    if shift:
+        _ime_trace(caps=caps, shift=shift, verdict=False, extra='Shift 按住')
+        return False
     try:
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
+            _ime_trace(caps=caps, shift=shift, verdict=True, extra='无前台窗口')
             return True
         pid = wintypes.DWORD()
         tid = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         hkl = user32.GetKeyboardLayout(tid)
         if (hkl & 0xFFFF) != LANGID_CHS:
+            _ime_trace(caps=caps, shift=shift, verdict=False,
+                       extra='布局 0x%X 非中文' % (hkl & 0xFFFF))
             return False                       # 键盘布局不是中文 → 不介入
         ime_wnd = imm32.ImmGetDefaultIMEWnd(hwnd)
         if not ime_wnd:
+            _ime_trace(caps=caps, shift=shift, verdict=True, extra='取不到 IME 窗口')
             return True
         out = ctypes.c_ssize_t(0)
         r = user32.SendMessageTimeoutW(ime_wnd, WM_IME_CONTROL, IMC_GETCONVERSIONMODE,
                                        0, SMTO_ABORTIFHUNG, 80, ctypes.byref(out))
         if not r:
+            _ime_trace(caps=caps, shift=shift, verdict=True, extra='IME 查询无响应')
             return True                        # 查询没答上来 → 当作中文
-        return bool(out.value & IME_CMODE_NATIVE)
+        cn = bool(out.value & IME_CMODE_NATIVE)
+        _ime_trace(caps=caps, shift=shift, verdict=cn,
+                   extra='hkl=0x%08X ime=0x%X mode=0x%X' % (hkl, ime_wnd, out.value))
+        return cn
     except Exception:
+        _ime_trace(caps=caps, shift=shift, verdict=True, extra='异常')
         return True
 
 
