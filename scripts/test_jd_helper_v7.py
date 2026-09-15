@@ -56,13 +56,13 @@ SEMI, QUOTE = 0xBA, 0xDE
 CTRL_L, ALT_L, SHIFT_L, J, C, V = 0xA2, 0xA4, 0xA0, 0x4A, 0x43, 0x56
 
 
-def press(vk, down=True):
+def press(vk, down=True, wp=None, injected=False):
     kb = m.KBDLLHOOKSTRUCT()
     kb.vkCode = vk
     kb.scanCode = 0
-    kb.flags = 0
+    kb.flags = m.LLKHF_INJECTED if injected else 0
     lp = ctypes.cast(ctypes.pointer(kb), ctypes.c_void_p).value
-    return m._hook_inner(0, m.WM_KEYDOWN if down else m.WM_KEYUP, lp)
+    return m._hook_inner(0, wp or (m.WM_KEYDOWN if down else m.WM_KEYUP), lp)
 
 
 def press_via_guard(vk):
@@ -289,6 +289,45 @@ m.user32.GetKeyState = _orig_gk
 m.user32.GetAsyncKeyState = _orig_gak
 m.ime_chinese = _orig_ime
 m.ENG_SELF = False
+
+# ---- 14h~14j ★★ 本次用户报的 bug：PowerToys 把 Alt+WASD 重映射成方向键 ----
+# 用户按住 Alt 连按两次 A（光标左移两次）后按 j+空格，上屏了"aj=安静"——残留的 a
+# 混进组码缓冲。根因：Alt+字母在低级钩子是 WM_SYSKEYDOWN（未被当组合处理）+ 组合被
+# PowerToys 吃掉后残留字母的 Alt 状态被清除、_mods_down() 失效。修复：SYSKEYDOWN 一律
+# 清缓冲放行；注入键/组合键刷新"组合窗口"，窗口内字母一律不当码。
+
+LEFT = 0x25                                  # VK_LEFT（PowerToys 注入的方向键）
+
+# 14h ★★ 用户原始复现：Alt+A 两次（SYSKEYDOWN）→ 按 j → 空格 → 不得上屏任何固定词
+reset()
+m._combo_t = 0.0                            # 清组合窗口，确保走 SYSKEYDOWN 分流本身
+press(0x41, wp=m.WM_SYSKEYDOWN)             # Alt+A 第一次：系统组合键
+check('★ Alt+A(系统键)：a 不入缓冲', m.buf_get() == [], str(m.buf_get()))
+press(0x41, wp=m.WM_SYSKEYDOWN)             # Alt+A 第二次
+press(J)                                    # 紧随组合的 j
+check('★ Alt组合后 j 不当码（缓冲仍空）', m.buf_get() == [], str(m.buf_get()))
+r = press(SPACE)
+check('★ Alt+A,A+j+空格：空格放行、零裁决', r != 1 and not committed(),
+      'ret=%s %s' % (r, sent))
+
+# 14i ★ 注入方向键（PowerToys 吃掉 Alt+A 后）会刷新组合窗口，紧跟的残留字母不当码
+reset()
+m._combo_t = 0.0
+press(LEFT, injected=True)                  # PowerToys 注入的左箭头
+press(0x41)                                 # 紧跟的残留 a（普通 WM_KEYDOWN，Alt 状态已被清除）
+check('★ 注入方向键后残留字母：a 不当码', m.buf_get() == [], str(m.buf_get()))
+press(J)
+press(SPACE)
+check('★ 注入场景空格：零裁决', not committed(), str(sent))
+
+# 14j ★ 普通打字不受影响：无组合键、无注入，字母照常入缓冲、空格照常裁决
+reset()
+m._combo_t = 0.0
+press(0x44); press(0x46)
+check('★ 无组合：df 入缓冲', m.buf_get() == ['d', 'f'], str(m.buf_get()))
+r = press(SPACE)
+check('★ 无组合：df+空格照常命中', r == 1 and committed() == [('commit', '地方', 2)],
+      str(sent))
 
 # 15 ★ 修饰键按下时的字母组合（Ctrl+C / Alt+F）不进缓冲，原样透传
 reset()

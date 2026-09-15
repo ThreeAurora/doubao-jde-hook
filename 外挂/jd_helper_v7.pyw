@@ -429,6 +429,18 @@ def _mods_down():
     return False
 
 
+def _combo_recent():
+    """最近是否刚发生过"组合键活动"（Alt+字母 / 系统组合 / 注入键）。
+
+    为什么需要它：PowerToys 把 Alt+WASD 重映射成方向键时，先吞掉物理 Alt+字母、
+    改发注入的方向键（INJECTED 事件）。残留/紧跟的字母到达时，Alt 异步状态可能
+    已被清除，_mods_down() 拦不住，字母就会混进组码缓冲（用户报的：Alt+两次 A
+    移动光标后按 j+空格，上屏了"aj=安静"）。所以凡在组合窗口（COMBO_QZ_MS）内的
+    字母，一律不当码。
+    """
+    return (time.monotonic() - _combo_t) <= COMBO_QZ_MS / 1000.0
+
+
 def _track_shift_event(wParam):
     """盯 Shift 按下/抬起，识别「单击切换中英」并写入自维护标志 ENG_SELF。
 
@@ -767,6 +779,12 @@ _shift_down_t = 0.0         # 当前 Shift 按下的时刻（0=没按着）
 _shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（临时大写 ≠ 切换）
 SHIFT_TAP_MAX_MS = 250.0    # 按住不超过这个时长抬起，才算"单击切换"（人手单击一般在 50~150ms）
 
+# ★ 组合键窗口：Alt+字母（PowerToys 重映射 Alt+WASD→方向键）这类组合尾巴的字母不当码。
+# PowerToys 吞掉物理 Alt+字母后注入方向键，残留/紧跟的字母可能已是普通 WM_KEYDOWN 且
+# Alt 异步状态被清除，_mods_down() 拦不住 → 记"组合键活动时刻"，窗口内的字母一律放行。
+_combo_t = 0.0              # 最近一次组合键活动时刻（0=从未：窗口必过期）
+COMBO_QZ_MS = 250.0         # 组合窗口：此刻起 250ms 内的字母不当码
+
 
 class KBDLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [('vkCode', wintypes.DWORD), ('scanCode', wintypes.DWORD),
@@ -831,9 +849,11 @@ def hook_proc(nCode, wParam, lParam):
 
 
 def _hook_inner(nCode, wParam, lParam):
-    global last_fg
+    global last_fg, _combo_t
     kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
     if kb.flags & LLKHF_INJECTED:
+        # 其他程序注入的键（PowerToys/AutoHotkey 发来的方向键…）：不介入，只记组合活动时刻
+        _combo_t = time.monotonic()
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
     vk = kb.vkCode
@@ -843,7 +863,15 @@ def _hook_inner(nCode, wParam, lParam):
         _track_shift_event(wParam)
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
-    if wParam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
+    # ★ Alt/F10 类系统组合键（WM_SYSKEYDOWN）：内部的字母绝不是"组码"，清缓冲放行。
+    # Alt+字母 在低级钩子里是 SYSKEYDOWN；PowerToys 吃掉 Alt+WASD 后残留的物理字母
+    # 可能变成普通 WM_KEYDOWN，靠下面的 _combo_recent() 窗口兜底。
+    if wParam == WM_SYSKEYDOWN:
+        _combo_t = time.monotonic()
+        buf_clear()
+        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
+
+    if wParam not in (WM_KEYDOWN,):
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
     fg = user32.GetForegroundWindow()
@@ -877,7 +905,10 @@ def _hook_inner(nCode, wParam, lParam):
 
     # ================= 字母：只记录，原样透传给豆包（候选 UI 正常的关键） =================
     if 0x41 <= vk <= 0x5A:
-        if _mods_down():                 # Ctrl+C / Alt+F4 这类：不算码，清缓冲放行
+        # ★ 修饰键组合（Ctrl+C / Alt+F4）里的字母不当码；再加组合窗口兜底：
+        # PowerToys 把 Alt+WASD→方向键 后，残留/紧跟的字母（可能 Alt 状态已被清除）
+        # 也不当码——避免 Alt+两次 A 之后打 j+空格 上屏"aj=安静"这种掺入残留 a。
+        if _mods_down() or _combo_recent():
             buf_clear()
             return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
         buf_push(chr(vk + 32))
