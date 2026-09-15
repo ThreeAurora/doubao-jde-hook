@@ -218,6 +218,78 @@ r = press(SPACE)
 check('★ 英文态输码切中文空格：不透传替换（不吞空格）', r != 1, 'ret=%s' % r)
 check('★ 英文态输码切中文空格：零注入', not sent, str(sent))
 
+# ---- 14c~14g ★★ 本次用户报的 bug：Shift 单击切英后 s+空格误上屏固定词"三" ----
+# 豆包单击 Shift 切中英，但标准 Imm 转换模式查询常年谎报中文；所以外挂自维护语言标志
+# ENG_SELF：Shift 单击（短按抬起、期间没按别的键、Ctrl/Alt 未按）= 翻转，英文态时全透传。
+# 与 14b 不同：14b 靠打桩 ime_chinese=False 模拟英文态；这里走真实的 ENG_SELF 逻辑链。
+
+_orig_ime = m.ime_chinese
+_orig_gk = m.user32.GetKeyState
+_orig_gak = m.user32.GetAsyncKeyState
+m.user32.GetKeyState = lambda k: 0            # CapsLock 未锁
+m.user32.GetAsyncKeyState = lambda k: 0       # Shift 已松开（英文态最关键场景）
+m.ime_chinese = lambda: CN[0] and not m.ENG_SELF
+
+# 14c 单击 Shift（短按抬起）→ 自维护英文 ENG_SELF=True
+reset()
+m.ENG_SELF = False
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+time.sleep(0.02)
+press(SHIFT_L, down=False)
+check('★ 单击Shift→自维护英文', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 14d 按住 Shift 打了别的键（临时大写）→ 不算切换，ENG_SELF 不翻转
+reset()
+m.ENG_SELF = False
+m._shift_down_t = 0.0
+press(SHIFT_L)                               # 按住
+press(0x44)                                  # 按住期间打了字母（真实环境这里会标记临时大写）
+m._shift_with_key = True                     # 与真实 _hook_inner 的标记一致
+press(SHIFT_L, down=False)
+check('★ Shift+字母临时大写不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 14e Ctrl/Alt 按住时 Shift 抬起是切输入法布局 → 不翻转
+reset()
+m.ENG_SELF = False
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+_orig_gak2 = m.user32.GetAsyncKeyState
+m.user32.GetAsyncKeyState = lambda k: 0x8000 if k == m.VK_CONTROL else 0    # 模拟 Ctrl 按住
+press(SHIFT_L, down=False)
+check('★ Ctrl+Shift 不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+m.user32.GetAsyncKeyState = _orig_gak2
+
+# 14f ★★ 用户原始复现：单击 Shift 切英 → s → 空格 → 不得上屏"三"（Imm 谎报中文也不怕）
+reset()
+m.ENG_SELF = False
+press(SHIFT_L)
+time.sleep(0.02)
+press(SHIFT_L, down=False)                   # 单击切英
+check('★ 切英后 ENG_SELF=True', m.ENG_SELF is True)
+CN[0] = True                                 # Imm 谎报中文（豆包实测如此）
+press(0x53)                                  # s
+check('★ 英文态 s 不入缓冲', m.buf_get() == [], str(m.buf_get()))
+r = press(SPACE)
+check('★ 英文态 s+空格不弹三（空格放行）', r != 1, 'ret=%s' % r)
+check('★ 英文态 s+空格零注入', not committed(), str(sent))
+
+# 14g 再单击一次 Shift 切回中文（ENG_SELF 翻转回 False）→ 正常命中，中文输入不受影响
+reset()
+m.ENG_SELF = False                           # 再单击 Shift 后自维护标志=英文态关（中文）
+press(0x44); press(0x46)                     # 中文态打 df
+check('中文态 df 入缓冲', m.buf_get() == ['d', 'f'], str(m.buf_get()))
+r = press(SPACE)
+check('中文态 df+空格照常命中', r == 1 and committed() == [('commit', '地方', 2)], str(sent))
+
+# 还原打桩与自维护标志，不污染后续用例
+m.user32.GetKeyState = _orig_gk
+m.user32.GetAsyncKeyState = _orig_gak
+m.ime_chinese = _orig_ime
+m.ENG_SELF = False
+
 # 15 ★ 修饰键按下时的字母组合（Ctrl+C / Alt+F）不进缓冲，原样透传
 reset()
 press(A)                             # 先有一个正常字母在缓冲里

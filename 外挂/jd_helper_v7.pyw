@@ -232,6 +232,7 @@ IMC_GETCONVERSIONMODE = 0x001
 IME_CMODE_NATIVE = 0x0001
 SMTO_ABORTIFHUNG = 0x0002
 LANGID_CHS = 0x0804
+WM_SYSKEYUP = 0x0105
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -371,9 +372,10 @@ def _ime_trace(**kw):
 
 def ime_chinese():
     """前台窗口的 IME 现在是不是中文态。查询失败一律按中文处理（不误伤中文输入）。
-    ★ 物理键兜底：豆包这类输入法的 Shift/CapsLock 中英切换未必反映到标准 IME
-    转换模式（Imm 查询到的可能一直是中文），所以先在物理层判英文：按住 Shift、
-    或 Caps Lock 已锁定 = 英文/大写输入，直接不介入。"""
+    ★ 物理键兜底：按住 Shift、或 Caps Lock 已锁定 = 英文/大写输入，直接不介入。
+    ★ 自维护兜底（ENG_SELF）：豆包这类输入法单击 Shift 切中英，但标准 Imm 转换模式
+    查询常年谎报中文——所以只要自维护标志认为"现在是英文"，就直接放行，不再查询。
+    """
     caps = user32.GetKeyState(VK_CAPITAL) & 1
     shift = bool(user32.GetAsyncKeyState(VK_SHIFT) & 0x8000)
     if caps:
@@ -381,6 +383,9 @@ def ime_chinese():
         return False
     if shift:
         _ime_trace(caps=caps, shift=shift, verdict=False, extra='Shift 按住')
+        return False
+    if ENG_SELF:
+        _ime_trace(caps=caps, shift=shift, verdict=False, extra='自维护英文(单击切换)')
         return False
     try:
         hwnd = user32.GetForegroundWindow()
@@ -422,6 +427,39 @@ def _mods_down():
     except Exception:
         pass
     return False
+
+
+def _track_shift_event(wParam):
+    """盯 Shift 按下/抬起，识别「单击切换中英」并写入自维护标志 ENG_SELF。
+
+    为什么需要它：豆包这类输入法单击 Shift 切中英，但标准 Imm 转换模式查询
+    （IMC_GETCONVERSIONMODE）常年谎报中文。若只靠查询判断，英文态下打的字母
+    会被当成中文组码，空格一裁决就上屏固定词（用户报的"切英后 s+空格打出三"）。
+
+    单击判定：短按即抬（<=SHIFT_TAP_MAX_MS）且按住期间没按别的键、Ctrl/Alt 也没按。
+    其余（按住打大写字母、Ctrl/Alt+Shift 切输入法布局、慢速点击）都不算切换，避免误翻转。
+    """
+    global _shift_down_t, _shift_with_key, ENG_SELF
+    try:
+        now = time.monotonic()
+        if wParam == WM_KEYDOWN:
+            _shift_down_t = now
+            _shift_with_key = False
+            return
+        if wParam != WM_KEYUP or not _shift_down_t:
+            return
+        dur_ms = (now - _shift_down_t) * 1000.0
+        _shift_down_t = 0.0
+        if _shift_with_key or dur_ms > SHIFT_TAP_MAX_MS:
+            return                         # 临时大写 / 慢按：不是切换
+        if (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000 or
+                user32.GetAsyncKeyState(VK_MENU) & 0x8000):
+            return                         # Ctrl/Alt+Shift 是切输入法布局，不参与
+        ENG_SELF = not ENG_SELF
+        buf_clear()
+        log('Shift 单击切换中英：自维护英文态=%s' % ('开' if ENG_SELF else '关'))
+    except Exception:
+        pass
 
 
 # ---------------- 词表 ----------------
@@ -721,6 +759,14 @@ last_fg = 0
 err_count = 0
 HOOK_HANDLE = 0
 
+# ★ 自维护语言状态：豆包/输入法的 Shift 单击中英切换未必反映到标准 Imm 查询
+#（ImmGetConversionStatus 常谎报中文），所以由外挂自己盯 Shift 键单击事件来记住"现在是英文"。
+# 原则：单击（短按抬起、期间没按别的键）= 切换中/英，其余情况（按住打大写、组合键）不算。
+ENG_SELF = False            # 自维护的英文态标志（True=英文/放行）
+_shift_down_t = 0.0         # 当前 Shift 按下的时刻（0=没按着）
+_shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（临时大写 ≠ 切换）
+SHIFT_TAP_MAX_MS = 250.0    # 按住不超过这个时长抬起，才算"单击切换"（人手单击一般在 50~150ms）
+
 
 class KBDLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [('vkCode', wintypes.DWORD), ('scanCode', wintypes.DWORD),
@@ -789,10 +835,16 @@ def _hook_inner(nCode, wParam, lParam):
     kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
     if kb.flags & LLKHF_INJECTED:
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
-    if wParam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
-        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
     vk = kb.vkCode
+
+    # ★ Shift 键（按下/抬起都盯）：单击切换中英。一律透传不介入，只更新自维护语言标志
+    if vk in (VK_SHIFT, 0xA0, 0xA1):
+        _track_shift_event(wParam)
+        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
+
+    if wParam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
+        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
     fg = user32.GetForegroundWindow()
     if fg != last_fg:
@@ -800,8 +852,17 @@ def _hook_inner(nCode, wParam, lParam):
     last_fg = fg
 
     # 修饰键一律透传（Ctrl+C / Alt+Tab / Shift+A … 一律不碰）
-    if vk in (VK_CONTROL, VK_MENU, VK_SHIFT, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C):
+    if vk in (VK_CONTROL, VK_MENU, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C):
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
+
+    # 按住 Shift 时按了别的键 → 这次 Shift 是临时大写，不算切换（抬起时不翻转）
+    try:
+        if (user32.GetAsyncKeyState(VK_SHIFT) & 0x8000) or \
+           (user32.GetAsyncKeyState(0xA0) & 0x8000) or \
+           (user32.GetAsyncKeyState(0xA1) & 0x8000):
+            _shift_with_key = True
+    except Exception:
+        pass
 
     if DEBUG:
         log('key %02X buf=%s' % (vk, ''.join(buf_get())))
