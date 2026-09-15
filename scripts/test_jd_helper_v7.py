@@ -25,6 +25,7 @@ spec.loader.exec_module(m)
 # ---- 打桩（绝不能真的注入键盘 / 碰剪贴板）----
 m.TABLE_ALL = {'a': ['啊', '爱'],
                'ab': ['阿吧'],
+               'df': ['地方'],
                'aiz': ['艾'],
                'zzzz': ['字1', '字2', '字3'],
                'mmmm': ['密密麻麻']}
@@ -206,6 +207,17 @@ press(A)
 r = press(D2)
 check('英文态：数字透传', r != 1, 'ret=%s' % r)
 
+# 14b ★ 用户报的具体 bug：英文态输 df 不空格 -> 切回中文 -> 空格，不得误上屏"地方"
+reset()
+CN[0] = False                       # 英文态
+press(0x44)                         # d
+press(0x46)                         # f
+check('英文态：d f 不入缓冲', m.buf_get() == [], str(m.buf_get()))
+CN[0] = True                        # 切回中文
+r = press(SPACE)
+check('★ 英文态输码切中文空格：不透传替换（不吞空格）', r != 1, 'ret=%s' % r)
+check('★ 英文态输码切中文空格：零注入', not sent, str(sent))
+
 # 15 ★ 修饰键按下时的字母组合（Ctrl+C / Alt+F）不进缓冲，原样透传
 reset()
 press(A)                             # 先有一个正常字母在缓冲里
@@ -249,7 +261,9 @@ check('回车透传', r != 1, 'ret=%s' % r)
 check('回车清空缓冲', m.buf_get() == [], str(m.buf_get()))
 
 # 20 真实 commit_sync 的 paste 路径：设剪贴板 -> 退格 -> Ctrl+V
+# 注：模块默认已是 direct（直发），粘贴路径用例要显式切回 paste 才测得到
 reset()
+m.COMMIT_MODE = 'paste'
 box = {'v': '原内容'}
 m.clip_get = lambda: box['v']
 m.clip_set = lambda s: (box.__setitem__('v', s), True)[1]

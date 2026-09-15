@@ -806,6 +806,14 @@ def _hook_inner(nCode, wParam, lParam):
     if DEBUG:
         log('key %02X buf=%s' % (vk, ''.join(buf_get())))
 
+    # ================= 英文态：清掉组码候选，一律放行不介入 =================
+    # 英文态打进的字母是"普通文本"而不是中文组码（豆包不会拿它组码）。
+    # 若仍记进 buf，就会出现"英文态输入 df → 切回中文 → 按空格被误替换成固定词"。
+    # 所以英文态的每个按键都先清空候选缓冲再透传（中文态不受影响）。
+    if not ime_chinese():
+        buf_clear()
+        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
+
     # ================= 字母：只记录，原样透传给豆包（候选 UI 正常的关键） =================
     if 0x41 <= vk <= 0x5A:
         if _mods_down():                 # Ctrl+C / Alt+F4 这类：不算码，清缓冲放行
@@ -817,11 +825,7 @@ def _hook_inner(nCode, wParam, lParam):
         buf_pop()
         return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
 
-    # ================= 裁决类按键：先查真实中英态，中文态才介入 =================
-    cn = ime_chinese()
-    if not cn:
-        return user32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
-
+    # ================= 裁决类按键（已在入口统一判定过英文态，走到这里必是中文态） =================
     if vk == VK_SPACE:
         b = buf_get()
         code = ''.join(b)
