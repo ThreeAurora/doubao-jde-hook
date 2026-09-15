@@ -240,6 +240,24 @@ time.sleep(0.02)
 press(SHIFT_L, down=False)
 check('★ 单击Shift→自维护英文', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
 
+# 14c2 ★★ 慢单击（>250ms）也必须切——用户切换输入法常按得慢，按时长卡判定就永远
+# 切不回来、固定词全部失效（09-15 用户报"词库消失"的真根因：ENG_SELF 卡死在英文态）
+reset()
+m.ENG_SELF = False
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+time.sleep(0.5)                             # 慢按 500ms 再抬
+press(SHIFT_L, down=False)
+check('★ 慢单击(500ms)也切，不卡死', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+m.ENG_SELF = True                           # 卡死在英文态的场景：再慢单击一次应能切回
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+time.sleep(0.4)
+press(SHIFT_L, down=False)
+check('★ 慢单击从英文切回中文，解除卡死', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+
 # 14d 按住 Shift 打了别的键（临时大写）→ 不算切换，ENG_SELF 不翻转
 reset()
 m.ENG_SELF = False

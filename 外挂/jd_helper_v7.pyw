@@ -452,22 +452,23 @@ def _track_shift_event(wParam):
     （IMC_GETCONVERSIONMODE）常年谎报中文。若只靠查询判断，英文态下打的字母
     会被当成中文组码，空格一裁决就上屏固定词（用户报的"切英后 s+空格打出三"）。
 
-    单击判定：短按即抬（<=SHIFT_TAP_MAX_MS）且按住期间没按别的键、Ctrl/Alt 也没按。
-    其余（按住打大写字母、Ctrl/Alt+Shift 切输入法布局、慢速点击）都不算切换，避免误翻转。
+    单击判定：按住期间**没按别的键**、Ctrl/Alt 也没按 = 切换，与按住时长无关。
+    按住打大写字母时每个字母键都会把 _shift_with_key 置真，天然区分临时大写；
+    所以不再用时长卡"单击"——有人切换输入法时单击偏慢（>250ms），按时长判定
+    就永远切不回来，引擎卡死在自维护英文态、固定词全部失效（用户报的"词库消失"）。
     """
     global _shift_down_t, _shift_with_key, ENG_SELF
     try:
         now = time.monotonic()
-        if wParam == WM_KEYDOWN:
+        if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
             _shift_down_t = now
             _shift_with_key = False
             return
-        if wParam != WM_KEYUP or not _shift_down_t:
+        if wParam not in (WM_KEYUP, WM_SYSKEYUP) or not _shift_down_t:
             return
-        dur_ms = (now - _shift_down_t) * 1000.0
         _shift_down_t = 0.0
-        if _shift_with_key or dur_ms > SHIFT_TAP_MAX_MS:
-            return                         # 临时大写 / 慢按：不是切换
+        if _shift_with_key:
+            return                         # 按住期间按过别的键（临时大写 / 快捷键）≠ 切换
         if (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000 or
                 user32.GetAsyncKeyState(VK_MENU) & 0x8000):
             return                         # Ctrl/Alt+Shift 是切输入法布局，不参与
@@ -781,7 +782,6 @@ HOOK_HANDLE = 0
 ENG_SELF = False            # 自维护的英文态标志（True=英文/放行）
 _shift_down_t = 0.0         # 当前 Shift 按下的时刻（0=没按着）
 _shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（临时大写 ≠ 切换）
-SHIFT_TAP_MAX_MS = 250.0    # 按住不超过这个时长抬起，才算"单击切换"（人手单击一般在 50~150ms）
 
 # ★ 组合键窗口：Alt+字母（PowerToys 重映射 Alt+WASD→方向键）这类组合尾巴的字母不当码。
 # PowerToys 吞掉物理 Alt+字母后注入方向键，残留/紧跟的字母可能已是普通 WM_KEYDOWN 且
