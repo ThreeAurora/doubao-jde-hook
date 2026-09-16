@@ -358,6 +358,27 @@ press(SHIFT_L)                               # 再次重发
 press(SHIFT_L, down=False)
 check('★ 长按重发不重复计数，抬起照常切换', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
 
+# 14r ★★ 启动校准：豆包停在英文态时双击软件 → 自维护标志必须跟随到英文（全透传）
+#（用户报的"必须在豆包是中文状态下双击它打开"。根因：启动时 ENG_SELF 硬编码 False=中文，
+#  豆包实际英文态 → 之后打的字母全进码缓冲、空格一裁决就吐固定词。修复：启动瞬间做一次
+#  原始探测 _query_cn_state()（不含 ENG_SELF 兜底），探测到英文就把标志校准为英文：
+#  外挂全程透传、不动豆包状态；探测失败按中文兜底，不误伤中文输入。）
+_orig_qcn = m._query_cn_state
+reset()
+m._query_cn_state = lambda: False             # 探测：豆包英文态
+m.ENG_SELF = False
+m.sync_eng_self_start()
+check('★ 豆包英文态启动 → ENG_SELF=开', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+m._query_cn_state = lambda: True              # 探测：豆包中文态
+m.ENG_SELF = True
+m.sync_eng_self_start()
+check('★ 豆包中文态启动 → ENG_SELF=关', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+m._query_cn_state = lambda: None              # 探测失败（无前台窗口/查询无响应）→ 兜底中文
+m.ENG_SELF = True
+m.sync_eng_self_start()
+check('★ 探测失败启动 → 兜底为英文态关(不误伤中文)', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+m._query_cn_state = _orig_qcn                 # 还原打桩
+
 # 14f ★★ 用户原始复现：单击 Shift 切英 → s → 空格 → 不得上屏"三"（Imm 谎报中文也不怕）
 reset()
 m.ENG_SELF = False

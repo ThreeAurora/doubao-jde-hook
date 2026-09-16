@@ -422,6 +422,63 @@ def ime_chinese():
         return True
 
 
+def _query_cn_state():
+    """纯查询：前台窗口 IME 现在是不是中文态（启动校准用，不含 ENG_SELF 兜底）。
+
+    与 ime_chinese() 的区别：ime_chinese 一上来就查"自维护标志 ENG_SELF"，标志说
+    英文就直接放行——但启动时 ENG_SELF 还是硬编码的 False（中文），豆包真实在
+    英文态时查询会被带偏。这里只做原始探测，返回值：
+        True  = 中文态（键盘布局是中文 && IME 转换模式带 NATIVE）
+        False = 英文态（布局非中文，或转换模式不带 NATIVE）
+        None  = 探测失败（无前台窗口 / 取不到 IME 窗口 / 查询无响应 / 异常）
+    """
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD()
+        tid = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        hkl = user32.GetKeyboardLayout(tid)
+        if (hkl & 0xFFFF) != LANGID_CHS:
+            return False                      # 键盘布局不是中文 → 一定是英文态
+        ime_wnd = imm32.ImmGetDefaultIMEWnd(hwnd)
+        if not ime_wnd:
+            return None
+        out = ctypes.c_ssize_t(0)
+        r = user32.SendMessageTimeoutW(ime_wnd, WM_IME_CONTROL, IMC_GETCONVERSIONMODE,
+                                       0, SMTO_ABORTIFHUNG, 120, ctypes.byref(out))
+        if not r:
+            return None
+        return bool(out.value & IME_CMODE_NATIVE)
+    except Exception:
+        return None
+
+
+def sync_eng_self_start():
+    """启动时把自维护标志 ENG_SELF 校准到豆包真实状态（用户报的"必须是中文态下双击打开"）。
+
+    问题：双击启动时豆包可能正停在英文态（上次单击 Shift 切走后没切回来），而
+    ENG_SELF 启动固定 False（中文）→ 外挂以为中文、豆包实际英文，之后打的字母全
+    进码缓冲，空格一裁决就吐固定词。必须开工前校准一次。
+
+    校准依据 _query_cn_state() 的原始探测：
+        探测到英文 → ENG_SELF=开：外挂完全透传，不打任何固定词，也不动豆包状态
+        （用户给的两条路里选不打扰这条：不强行把豆包切回中文，它想停在英文就停着）
+        探测到中文 / 探测失败 → ENG_SELF 保持关：该介入介入，不误伤中文输入
+    """
+    global ENG_SELF
+    st = _query_cn_state()
+    if st is False:
+        ENG_SELF = True
+        log('启动对齐: 探测到豆包英文态 → ENG_SELF=开(英文全透传，不再误裁决)')
+    elif st is True:
+        ENG_SELF = False
+        log('启动对齐: 探测到豆包中文态 → ENG_SELF=关(正常介入)')
+    else:
+        ENG_SELF = False
+        log('启动对齐: 探测失败 → ENG_SELF=关(按中文兜底，不误伤中文输入)')
+
+
 def _mods_down():
     """Ctrl / Alt / Win 是否按下（低级钩子里左 Ctrl 是 0xA2，不能靠 vk 判断）。"""
     try:
@@ -1265,6 +1322,7 @@ def main():
     if ctypes.get_last_error() == 183:
         log('已有实例在运行，退出')
         sys.exit(0)
+    sync_eng_self_start()              # 启动校准：ENG_SELF 跟随豆包真实中英态（英文态双击启动不再误裁决）
     threading.Thread(target=load_table, daemon=True).start()
     threading.Thread(target=watch_reload, daemon=True).start()
     threading.Thread(target=clip_restore_loop, daemon=True).start()
