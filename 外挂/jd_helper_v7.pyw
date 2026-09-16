@@ -388,11 +388,12 @@ def ime_chinese():
     if shift:
         _ime_trace(caps=caps, shift=shift, verdict=False, extra='Shift 按住')
         return False
-    if ENG_SELF:
-        _ime_trace(caps=caps, shift=shift, verdict=False, extra='自维护英文(单击切换)')
+    hwnd = user32.GetForegroundWindow()
+    if _eng_for(hwnd):
+        _ime_trace(caps=caps, shift=shift, verdict=False,
+                   extra='自维护英文(窗口=%08X)' % (hwnd or 0))
         return False
     try:
-        hwnd = user32.GetForegroundWindow()
         if not hwnd:
             _ime_trace(caps=caps, shift=shift, verdict=True, extra='无前台窗口')
             return True
@@ -468,12 +469,16 @@ def sync_eng_self_start():
     """
     global ENG_SELF
     st = _query_cn_state()
+    hwnd = user32.GetForegroundWindow()
     if st is False:
         ENG_SELF = True
-        log('启动对齐: 探测到豆包英文态 → ENG_SELF=开(英文全透传，不再误裁决)')
+        ENG_BY_WINDOW[hwnd] = True if hwnd else ENG_SELF
+        log('启动对齐: 探测到豆包英文态 → 窗口=%08X 英文态=开(英文全透传，不再误裁决)'
+            % (hwnd or 0))
     elif st is True:
         ENG_SELF = False
-        log('启动对齐: 探测到豆包中文态 → ENG_SELF=关(正常介入)')
+        ENG_BY_WINDOW[hwnd] = False if hwnd else ENG_SELF
+        log('启动对齐: 探测到豆包中文态 → 窗口=%08X 英文态=关(正常介入)' % (hwnd or 0))
     else:
         ENG_SELF = False
         log('启动对齐: 探测失败 → ENG_SELF=关(按中文兜底，不误伤中文输入)')
@@ -550,9 +555,13 @@ def _track_shift_event(wParam, vk):
         _shift_down_t = 0.0
         if _shift_with_key:
             return                        # 期间按过别的键（第二颗 Shift / 临时大写 / 快捷键）≠ 切换
-        ENG_SELF = not ENG_SELF
+        # ★ 按窗口翻转（2026-09-16）：豆包按焦点窗口记忆中英态，所以只翻当前窗口这份，
+        # 别的窗口（早已记住的交由它们自己的记忆）不受影响；新窗口用 ENG_SELF 兜底。
+        hwnd = user32.GetForegroundWindow()
+        _set_eng(hwnd, not _eng_for(hwnd))
         buf_clear()
-        log('Shift 单击/Ctrl|Alt+Shift 切中英：自维护英文态=%s' % ('开' if ENG_SELF else '关'))
+        log('Shift 单击/Ctrl|Alt+Shift 切中英: 窗口=%08X 英文态=%s'
+            % (hwnd or 0, '开' if _eng_for(hwnd) else '关'))
     except Exception:
         pass
 
@@ -857,11 +866,39 @@ HOOK_HANDLE = 0
 # ★ 自维护语言状态：豆包/输入法的 Shift 单击中英切换未必反映到标准 Imm 查询
 #（ImmGetConversionStatus 常谎报中文），所以由外挂自己盯 Shift 键单击事件来记住"现在是英文"。
 # 原则：单击（短按抬起、期间没按别的键）= 切换中/英，其余情况（按住打大写、组合键）不算。
-ENG_SELF = False            # 自维护的英文态标志（True=英文/放行）
+#
+# ★★ 按窗口记忆（2026-09-16 用户报"A窗口英文/B窗口中文"场景）：
+# 豆包的中英状态是**按输入焦点窗口**记忆的——在 A 窗切到英文、切到 B 窗豆包自己
+# 就回中文，再切回 A 又自动回英文。若外挂只有一个全局标志，切窗口后外挂状态和豆包
+# 就不一致（用户报的"点 A 输入框豆包变英文、外挂还是中文，失挂接"）。所以每个
+# 前台窗口（hwnd）各记一份英文态，ENG_SELF 只当"从没见过的窗口"的兜底。
+ENG_SELF = False            # 兜底英文态（新窗口没记忆时用它；也是"最近一次"的状态）
+ENG_BY_WINDOW = {}          # hwnd -> 该窗口的自维护英文态（豆包按窗口记忆，外挂跟窗记）
 _shift_down_t = 0.0         # 当前 Shift 按下的时刻（0=没按着）
 _shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（临时大写 / 第二颗 Shift ≠ 切换）
 _shift_down = set()         # 当前按着的 Shift 键集合（0xA0 左 / 0xA1 右，按 vk 区分）：
                             #   左右同时按 = 第二颗落下时算"按过别的键"，不再误判成单击切换
+
+
+def _eng_for(hwnd):
+    """取某窗口的英文态：先看窗口记忆，没记忆用全局兜底（最近一次状态）。"""
+    if hwnd:
+        return ENG_BY_WINDOW.get(hwnd, ENG_SELF)
+    return ENG_SELF
+
+
+def _set_eng(hwnd, eng):
+    """写某窗口的英文态：记进窗口字典 + 同步全局兜底。
+
+    窗口句柄会被系统重用，字典只当最近状态缓存：超过 64 个窗口就整体清掉
+    （丢的全落回 ENG_SELF 兜底，不致命）。
+    """
+    global ENG_SELF
+    ENG_SELF = eng
+    if hwnd:
+        ENG_BY_WINDOW[hwnd] = eng
+        if len(ENG_BY_WINDOW) > 64:
+            ENG_BY_WINDOW.clear()
 
 # ★ 组合键窗口：Alt+字母（PowerToys 重映射 Alt+WASD→方向键）这类组合尾巴的字母不当码。
 # PowerToys 吞掉物理 Alt+字母后注入方向键，残留/紧跟的字母可能已是普通 WM_KEYDOWN 且
@@ -982,6 +1019,17 @@ def _hook_inner(nCode, wParam, lParam):
     fg = user32.GetForegroundWindow()
     if fg != last_fg:
         buf_clear()
+        # ★ 切窗口 = 豆包可能自动换中英态（豆包按窗口记忆中英）→ 若这窗口外挂还从没见过
+        # （无记忆），就探测一次作为它的初始记忆，别让外挂停在旧窗口的状态上
+        # （用户报的"A窗口英文/B窗口中文，切回A外挂还当中文，失挂接"）。
+        # 已有记忆的窗口**不**覆盖——Imm 探测对豆包并不可靠，用户 Shift 积累的记忆更可信，
+        # 不信探测去洗掉它。探测失败(None)或窗口有记忆 → 跳过，落回兜底/已有记忆。
+        if fg not in ENG_BY_WINDOW:
+            st = _query_cn_state()
+            if st is not None:
+                _set_eng(fg, not st)
+                log('切窗口 %08X: 首次见到，探测豆包%s态 → 记忆英文态=%s'
+                    % (fg, '英文' if st is False else '中文', '开' if _eng_for(fg) else '关'))
     last_fg = fg
 
     # 修饰键一律透传（Ctrl+C / Alt+Tab / Shift+A … 一律不碰）

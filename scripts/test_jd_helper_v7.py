@@ -47,6 +47,7 @@ CN = [True]
 MODS = [False]                       # Ctrl/Alt/Win 是否按下（_mods_down 打桩）
 m.user32.GetForegroundWindow = lambda: FAKE_FG[0]
 m.ime_chinese = lambda: CN[0]
+m._query_cn_state = lambda: None        # 测试环境无真实窗口：探测一律"失败"，不写窗口记忆
 m._mods_down = lambda: MODS[0]
 
 A, Z, B, I, R, U, M_, O = 0x41, 0x5A, 0x42, 0x49, 0x52, 0x55, 0x4D, 0x4F
@@ -89,10 +90,12 @@ def reset():
     MODS[0] = False
     FAKE_FG[0] = 0x1111
     m.last_fg = FAKE_FG[0]
-    # Shift 自维护状态复位（左右 Shift 按下集合一并清空）
+    # Shift 自维护状态复位（左右 Shift 按下集合、按窗口记忆一并清空）
     m._shift_down_t = 0.0
     m._shift_with_key = False
     m._shift_down.clear()
+    m.ENG_SELF = False
+    m.ENG_BY_WINDOW.clear()
     # 剪贴板借用状态复位
     m._clip_ours = None
     m._clip_orig = None
@@ -378,6 +381,39 @@ m.ENG_SELF = True
 m.sync_eng_self_start()
 check('★ 探测失败启动 → 兜底为英文态关(不误伤中文)', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
 m._query_cn_state = _orig_qcn                 # 还原打桩
+
+# 14s ★★ 按窗口记忆：豆包按输入焦点窗口中英态，外挂必须跟窗记（用户报的"A窗英文/B窗中文，
+# 切回A外挂还当中文，失挂接"）。行为：
+#   · Shift 单击只翻转当前前台窗口的记忆；
+#   · 切到"从没见过"的窗口 → 探测一次作初始记忆；
+#   · 已见过的窗口 → 保留已有记忆，不被不可靠探测覆盖。
+reset()
+m._query_cn_state = lambda: None              # 探测失败场景：不写记忆
+press(SHIFT_L)                                # A 窗(0x1111) Shift 单击切英
+press(SHIFT_L, down=False)
+check('★ A窗Shift切英 → A窗记英文', m._eng_for(0x1111) is True,
+      'win=%s eng=%s' % (m.ENG_BY_WINDOW, m.ENG_SELF))
+check('★ A窗记英文不污染兜底之外', m.ENG_BY_WINDOW.get(0x1111) is True, str(m.ENG_BY_WINDOW))
+
+# 切 B 窗(0x2222)：首次见到 + 探测到中文 → B窗初始记忆=中文
+FAKE_FG[0] = 0x2222
+m._query_cn_state = lambda: True
+press(0x41)                                   # 触发切窗口检测（探测中文 → B窗记中文）
+check('★ 切B窗首次探测中文 → B窗记中文', m.ENG_BY_WINDOW.get(0x2222) is False,
+      'win=%s eng=%s' % (m.ENG_BY_WINDOW, m.ENG_SELF))
+
+# 切回 A 窗：有记忆 → 不被覆盖，仍是英文
+FAKE_FG[0] = 0x1111
+m._query_cn_state = lambda: True              # 就算探测谎报中文也不许洗掉 A 窗记忆
+press(0x41)
+check('★ 切回A窗：已有记忆不被探测覆盖', m._eng_for(0x1111) is True,
+      'win=%s eng=%s' % (m.ENG_BY_WINDOW, m.ENG_SELF))
+
+# B 窗继续打字/切英互不影响：A=英文 B=中文 并存
+check('★ A/B两窗状态并存互不干扰', m._eng_for(0x1111) is True and m._eng_for(0x2222) is False,
+      str(m.ENG_BY_WINDOW))
+FAKE_FG[0] = 0x1111
+m._query_cn_state = _orig_qcn
 
 # 14f ★★ 用户原始复现：单击 Shift 切英 → s → 空格 → 不得上屏"三"（Imm 谎报中文也不怕）
 reset()
