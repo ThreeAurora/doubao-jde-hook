@@ -90,10 +90,11 @@ def reset():
     MODS[0] = False
     FAKE_FG[0] = 0x1111
     m.last_fg = FAKE_FG[0]
-    # Shift 自维护状态复位（左右 Shift 按下集合、按窗口记忆一并清空）
+    # Shift 自维护状态复位（左右 Shift 按下集合、修饰键集合、按窗口记忆一并清空）
     m._shift_down_t = 0.0
     m._shift_with_key = False
     m._shift_down.clear()
+    m._mods_now.clear()
     m.ENG_SELF = False
     m.ENG_BY_WINDOW.clear()
     # 剪贴板借用状态复位
@@ -275,25 +276,70 @@ m._shift_with_key = True                     # 与真实 _hook_inner 的标记�
 press(SHIFT_L, down=False)
 check('★ Shift+字母临时大写不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
 
-# 14e ★★ Ctrl+Shift / Alt+Shift 组合（Windows 默认切中英/布局方式）→ 照样翻转 ENG_SELF
-#（旧版把"Ctrl/Alt 按住"当"不切"拦截，而用户很可能正是用 Ctrl+Shift / Alt+Shift 切英：
-#  切完外挂毫无感知 → 英文态照样裁决打固定词。现在组合键每按一次也翻转一次，与输入法对齐）
+# 14e ★★ Ctrl+Shift / Alt+Shift 组合（Windows 默认切输入语言/布局快捷键）→ **不**翻转
+#（2026-09-16 返修：旧版把 Alt+Shift/Ctrl+Shift 当"按一次切一次"翻转 ENG_SELF，用户按含
+#  Alt/Ctrl 的组合键时外挂以为切了中英、豆包实际没变 → 状态脱钩，"按 Alt 后外挂明显失效"。
+#  用户铁律：Shift 与其他任何键组合一律不触发切换，只有纯单个 Shift 单击才切。）
 reset()
 m.ENG_SELF = False
 m._shift_down_t = 0.0
 m._shift_with_key = False
-press(CTRL_L)                                # Ctrl 按住（修饰键，不参与 Shift 的临时大写标记）
+press(CTRL_L)                                # Ctrl 按住（先按 Ctrl 再按 Shift）
 press(SHIFT_L)
-press(SHIFT_L, down=False)                   # Ctrl 按住时 Shift 抬起 = Ctrl+Shift 切换
-check('★ Ctrl+Shift 组合切换：翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+press(SHIFT_L, down=False)                   # Ctrl 按住时 Shift 抬起 = Ctrl+Shift：不得切
+check('★ Ctrl+Shift 组合不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
 reset()
 m.ENG_SELF = False
 m._shift_down_t = 0.0
 m._shift_with_key = False
-press(0xA4)                                  # Alt 按住（Alt+Shift = 切输入语言）
+press(ALT_L)                                 # Alt 按住（Alt+Shift = 切输入语言）
 press(SHIFT_L)
 press(SHIFT_L, down=False)
-check('★ Alt+Shift 组合切换：翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+press(ALT_L, down=False)                     # Alt 抬起 → 修饰键集合应随之清空
+check('★ Alt+Shift 组合不翻转', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+# 组合键结束后各修饰键都松开 → 修饰键集合清空，后续纯 Shift 单击不受污染
+check('★ Alt+Shift 后修饰键已清空', not m._mods_now, '_mods_now=%s' % m._mods_now)
+
+# 15d ★ Shift 先按、Ctrl 后按（Shift+Ctrl 组成快捷键）同样组合，不翻转
+reset()
+m.ENG_SELF = True
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)                               # Shift down
+press(CTRL_L)                                # Ctrl down（Shift 按住期内按修饰键 = 组合）
+press(CTRL_L, down=False)
+press(SHIFT_L, down=False)
+check('★ Shift+Ctrl 组合不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 15e Shift 先按、Alt 后按（Shift+Alt）同样组合，不翻转
+reset()
+m.ENG_SELF = True
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+press(ALT_L)
+press(ALT_L, down=False)
+press(SHIFT_L, down=False)
+check('★ Shift+Alt 组合不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 15f ★ 被组合键"按歪"停在英文态后，纯 Shift 单击仍可正常切回（切换能力不受损）
+reset()
+m.ENG_SELF = True                            # 假设之前被组合键误翻成英文
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(SHIFT_L)
+press(SHIFT_L, down=False)                   # 纯 Shift 单击 → 应翻回中文
+check('★ 组合键后纯 Shift 单击仍可切回', m.ENG_SELF is False, 'ENG_SELF=%s' % m.ENG_SELF)
+
+# 15g Win 键按住 + Shift（如 Win+Shift+S 系统截图前的 Shift 落下）→ 组合，不翻转
+reset()
+m.ENG_SELF = True
+m._shift_down_t = 0.0
+m._shift_with_key = False
+press(0x5B)                                  # 左 Win 按住
+press(SHIFT_L)
+press(SHIFT_L, down=False)
+check('★ Win+Shift 组合不翻转', m.ENG_SELF is True, 'ENG_SELF=%s' % m.ENG_SELF)
 
 # 14m ★★ Shift+Enter 换行不得翻转（用户最新复现：Shift+Enter 后挂与输入法不同步，
 # 必须把豆包切到英文才打得动中文固定词）。根因：旧版靠 GetAsyncKeyState(Shift) 实时

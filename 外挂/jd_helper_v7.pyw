@@ -526,18 +526,22 @@ def _track_shift_event(wParam, vk):
         3. 任一颗抬起但另一颗还按着 → 不判切换；
         4. 最后一颗抬起时若期间无杂键 → 才翻转 ENG_SELF。
 
-      长按不会误翻转（重发按下被忽略），慢单击照常切（不再按时长卡判定）。与 Ctrl/Alt
-      无关：Shift 单击、Ctrl+Shift、Alt+Shift 都是"按一次切一次"——Windows 默认就用
-      Ctrl+Shift/Alt+Shift 切中英或键盘布局，用户很可能正是用组合键在切。临时大写 /
-      Shift+Enter / Shift+方向键 由 _shift_with_key 排除。
+      长按不会误翻转（重发按下被忽略），慢单击照常切（不再按时长卡判定）。
+      ★ 与 Ctrl/Alt/Win 无关是**错的**（2026-09-16 返修）：旧版支持"Ctrl+Shift / Alt+Shift
+      按一次切一次"（当时假设用户用它们切中英），结果 Windows 默认的"Alt+Shift 切输入语言 /
+      Ctrl+Shift 切布局"被误判成"Shift 单击切换"，把 ENG_SELF 翻反 → 用户报"按 Alt 后外挂
+      明显失效、状态错乱"。现按用户铁律收紧：只有**纯单个 Shift** 单击才切换，Shift 与任何
+      修饰键（另一颗 Shift / Ctrl / Alt / Win）组合一律不触发。临时大写 / Shift+Enter /
+      Shift+方向键 由 _shift_with_key 排除。
     """
     global _shift_down_t, _shift_with_key, _shift_down, ENG_SELF
     try:
         if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
             if vk in _shift_down:
                 return                    # 同一颗长按的重发事件，忽略（不重复计数）
-            if _shift_down:
-                # 已在按着另一颗 Shift → 左右同时按：算"按过别的键"，抬起时不切换
+            if _shift_down or _mods_now:
+                # 另一颗 Shift 已按着（左右同时按），或 Ctrl/Alt/Win 已按着
+                # （Alt+Shift / Ctrl+Shift 组合）→ 算"按过别的键"，抬起时不切换
                 _shift_with_key = True
             else:
                 _shift_down_t = time.monotonic()
@@ -879,6 +883,16 @@ _shift_with_key = False     # 这次按住 Shift 期间是否按过别的键（�
 _shift_down = set()         # 当前按着的 Shift 键集合（0xA0 左 / 0xA1 右，按 vk 区分）：
                             #   左右同时按 = 第二颗落下时算"按过别的键"，不再误判成单击切换
 
+# ★ 修饰键(Ctrl/Alt/Win)活动跟踪（2026-09-16 修"按 Alt 后外挂失效"的根因）：
+# 用户铁律：中英切换仅在「只按下单个 Shift 键且未按其他任何键」时触发；同时按下左右
+# Shift、或 Shift 与 Ctrl/Alt/Win 组合时**不**触发。旧版把 Ctrl/Alt/Win 排除在杂键之外，
+# 且 Shift 落下时只查"另一颗 Shift"，导致先按 Alt/Ctrl 再按 Shift（Alt+Shift 切输入法、
+# Ctrl+Shift 切布局——Windows 默认快捷键）时，Shift 抬起被误判成"单击切换"把英文态翻反：
+# 用户在某窗口本想切输入法，外挂却以为切了中英 → 中文态输入被全透传 → "不定时失效"。
+# 用 _mods_now 记住当前按着的修饰键：Shift 落下时若已有修饰键按着 = 组合键，不算单击。
+_MOD_KEYS = (VK_CONTROL, 0xA2, 0xA3, VK_MENU, 0xA4, 0xA5, 0x5B, 0x5C)
+_mods_now = set()           # 当前按着的 Ctrl/Alt/Win 键集合（归一化存 VK_CONTROL/VK_MENU/0x5B/0x5C）
+
 
 def _eng_for(hwnd):
     """取某窗口的英文态：先看窗口记忆，没记忆用全局兜底（最近一次状态）。"""
@@ -978,17 +992,26 @@ def _hook_inner(nCode, wParam, lParam):
     kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
     vk = kb.vkCode
 
+    # ★ 修饰键(Ctrl/Alt/Win)按下/抬起跟踪（放最前，任何返回分支都先登记）：
+    # Shift 落下时 _track_shift_event 要查"此刻已有修饰键按着"来识别 Alt+Shift / Ctrl+Shift
+    # 这类组合键。0xA2/A3 是左/右 Ctrl、0xA4/A5 是左/右 Alt，归一化存 VK_CONTROL/VK_MENU。
+    if vk in _MOD_KEYS:
+        if wParam in (WM_KEYUP, WM_SYSKEYUP):
+            _mods_now.discard(VK_CONTROL if vk in (VK_CONTROL, 0xA2, 0xA3)
+                              else VK_MENU if vk in (VK_MENU, 0xA4, 0xA5) else vk)
+        elif wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            _mods_now.add(VK_CONTROL if vk in (VK_CONTROL, 0xA2, 0xA3)
+                          else VK_MENU if vk in (VK_MENU, 0xA4, 0xA5) else vk)
+
     # ★★ Shift 按住窗口内的"杂键"标记（放最前，事件驱动，不依赖 GetAsyncKeyState）：
-    # 只要正处于"Shift 按下→抬起"窗口内，进来的键不是 Shift/Ctrl/Alt/Win 本身，
-    # 就算 Shift 期间的杂键（临时大写、Shift+Enter 换行、Shift+方向键…）→ Shift 抬起
-    # 时**不算**"单击切换"。
+    # 只要正处于"Shift 按下→抬起"窗口内，进来的键**不是 Shift 本身**，就算 Shift 期间的
+    # 杂键（临时大写、Shift+Enter 换行、Shift+方向键、以及 Shift 期间按下的 Ctrl/Alt/Win
+    # 组成快捷键…）→ Shift 抬起时**不算**"单击切换"。
     # 为什么不再用 GetAsyncKeyState(VK_SHIFT)：Shift+Enter 这类快速连续按键时异步键状态
     # 经常读不到/被输入法吞（用户实测：Shift+Enter 换行会把 ENG_SELF 翻反 → 必须把豆包
     # 切到英文才打得动中文固定词）。事件驱动用"Shift 确实按下过且没抬起"这条自维护线索，
     # 任何事件（含注入、含 keyup、含 SYSKEYDOWN）都逃不过标记。
-    if _shift_down_t and vk not in (VK_SHIFT, 0xA0, 0xA1,
-                                    VK_CONTROL, 0xA2, 0xA3,
-                                    VK_MENU, 0xA4, 0xA5, 0x5B, 0x5C):
+    if _shift_down_t and vk not in (VK_SHIFT, 0xA0, 0xA1):
         _shift_with_key = True
 
     if kb.flags & LLKHF_INJECTED:
