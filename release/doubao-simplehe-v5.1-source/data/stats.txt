@@ -1,0 +1,14 @@
+simple words: 178420
+doubao words: 688261
+all words: 731276
+missing full double-pinyin: 327
+syllables mapped: 406
+aux chars: 8400
+base rows: 1487976
+
+uiui aux=c: [('史诗', 'doubao', 'co', ''), ('试试', 'both', 'c', 'ss,uiui'), ('诗史', 'doubao', 'co', ''), ('诗诗', 'doubao', 'c', '')]
+uiuizi aux=t: [('石狮子', 'doubao', 'abt', '')]
+uiuizi aux=b: [('石狮子', 'doubao', 'abt', '')]
+uiuizi aux=a: [('石狮子', 'doubao', 'abt', '')]
+vuum aux=None: [('这是什么', 'both', 'juvx', 'vusm'), ('这是神马', 'doubao', 'hjvz', '')]
+ijhyy aux=None: [('春江花月夜', 'both', 'ikluz', 'ijhy')]

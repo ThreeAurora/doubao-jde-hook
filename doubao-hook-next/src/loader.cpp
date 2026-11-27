@@ -900,7 +900,7 @@ void FlushRawAsLiteral(RawWindowState& state) {
     PublishRaw(state);
 }
 
-bool IsChineseInputActive(HWND window) {
+bool ProbeChineseInputNow(HWND window) {
     // Doubao is a TSF input method and many hosts are Chromium/Electron windows
     // where the legacy default IME window does not exist. Asking only that
     // window made a Chinese session look like English: the raw buffer was
@@ -917,15 +917,62 @@ bool IsChineseInputActive(HWND window) {
         }
     }
     const HWND ime_window = ImmGetDefaultIMEWnd(window);
-    if (!ime_window) {
+    if (ime_window) {
+        DWORD_PTR conversion = 0;
+        const LRESULT result = SendMessageTimeoutW(
+            ime_window, WM_IME_CONTROL, 0x0001, 0,
+            SMTO_ABORTIFHUNG, 60, &conversion);
+        if (result != 0) {
+            return (conversion & IME_CMODE_NATIVE) != 0;
+        }
+    }
+    // Neither path answered: on a pure Chromium/Electron host (doubao's own
+    // client, Chrome, QQ NT) there is no IMM context at all, and treating that
+    // silence as "english" emptied the code buffer on every key. The thread's
+    // keyboard layout still separates a Chinese layout from a foreign one,
+    // so use it; if even that is inconclusive keep the buffered code, because
+    // dropping it silently is exactly the failure we are fixing.
+    const DWORD thread = GetWindowThreadProcessId(window, nullptr);
+    const HKL layout = thread ? GetKeyboardLayout(thread) : nullptr;
+    const WORD language = layout ? PRIMARYLANGID(LOWORD(layout)) : 0;
+    if (language == 0x04) {
+        return true;
+    }
+    if (language == 0x09 || language == 0x11 || language == 0x12 || language == 0x13) {
         return false;
     }
-    DWORD_PTR conversion = 0;
-    const LRESULT result = SendMessageTimeoutW(
-        ime_window, WM_IME_CONTROL, 0x0001, 0,
-        SMTO_ABORTIFHUNG, 80, &conversion);
-    return result != 0 && (conversion & IME_CMODE_NATIVE) != 0;
+    return true;
 }
+
+// ---------------------------------------------------------------------------
+// Input method state.
+// The keyboard hook carries every keystroke of every application, so it must
+// stay cheap, but it also cannot work from a stale answer: a wrong "english"
+// verdict quietly clears the code buffer, the service then reports no_raw and
+// the simple-he block disappears until something else refreshes the state.
+// The query therefore stays on this thread (the one that produced reliable
+// answers before), runs only when the answer can actually matter (a code is
+// buffered, or a letter is starting one), and is memoized for 80 ms per
+// window. Keys that can flip the state mark the memo dirty so the next letter
+// asks the real window instead of trusting what was seen before the switch.
+std::atomic<bool> g_ime_state_dirty{true};
+HWND g_ime_cache_window = nullptr;
+ULONGLONG g_ime_cache_tick = 0;
+bool g_ime_cache_value = true;
+
+bool IsChineseInputActive(HWND window) {
+    const ULONGLONG now = GetTickCount64();
+    const bool dirty = g_ime_state_dirty.exchange(false, std::memory_order_acq_rel);
+    if (!dirty && window == g_ime_cache_window && now - g_ime_cache_tick < 80) {
+        return g_ime_cache_value;
+    }
+    const bool chinese = ProbeChineseInputNow(window);
+    g_ime_cache_window = window;
+    g_ime_cache_tick = GetTickCount64();
+    g_ime_cache_value = chinese;
+    return chinese;
+}
+
 
 bool HasActiveComposition(HWND window) {
     (void)window;
@@ -1015,7 +1062,27 @@ LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM type, LPARAM data) {
         if (g_injecting_key) {
             return CallNextHookEx(nullptr, code, type, data);
         }
-        const bool chinese_input = IsChineseInputActive(foreground);
+        // Keys that can flip the input method state: mark the cache stale so
+        // the next query asks the real window instead of trusting what was
+        // seen before the switch.
+        if (up && (event->vkCode == VK_SHIFT || event->vkCode == VK_LSHIFT ||
+                   event->vkCode == VK_RSHIFT || event->vkCode == VK_CONTROL ||
+                   event->vkCode == VK_LCONTROL || event->vkCode == VK_RCONTROL ||
+                   event->vkCode == VK_SPACE || event->vkCode == VK_CAPITAL)) {
+            g_ime_state_dirty.store(true, std::memory_order_release);
+        }
+        // Only ask the window when the answer can change what happens to this
+        // keystroke: a buffered code may have to be dropped, or a letter may
+        // start a new one. Everything else reuses the last real answer.
+        const bool letter_candidate = event->vkCode >= 'A' && event->vkCode <= 'Z';
+        const bool state_matters = state.length != 0 ||
+            (letter_candidate && down &&
+             (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 &&
+             (GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+             (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 &&
+             (GetKeyState(VK_CAPITAL) & 1) == 0);
+        const bool chinese_input = state_matters ? IsChineseInputActive(foreground)
+                                                 : g_ime_cache_value;
         const bool active_composition = HasActiveComposition(foreground);
         if (!chinese_input) {
             g_alias_down_active = false;
@@ -1165,7 +1232,7 @@ LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM type, LPARAM data) {
         // native next-page key is '='; inject it and swallow the Tab so the
         // host edit control does not move focus.
         if (down && event->vkCode == VK_TAB && !modifier && !shift &&
-            state.length != 0 && IsChineseInputActive(foreground)) {
+            state.length != 0 && chinese_input) {
             g_pending_page_key = VK_OEM_PLUS;
             g_suppress_page_up = VK_TAB;
             if (g_tray_window && PostMessageW(g_tray_window, kPageMessage, 0, 0)) {
@@ -1176,7 +1243,7 @@ LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM type, LPARAM data) {
         }
         if (!g_native_selection && down && state.length != 0 && !modifier && !shift &&
             (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7) &&
-            IsChineseInputActive(foreground)) {
+            chinese_input) {
             if (g_suppress_selection_up == event->vkCode) {
                 return 1;
             }

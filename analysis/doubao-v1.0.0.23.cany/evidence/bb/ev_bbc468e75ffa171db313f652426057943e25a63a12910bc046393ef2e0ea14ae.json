@@ -1,0 +1,60 @@
+{
+  "id": "ev_bbc468e75ffa171db313f652426057943e25a63a12910bc046393ef2e0ea14ae",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_address_show",
+  "params": {
+    "address": "0x140ae1d60"
+  },
+  "result": {
+    "address": "0x140ae1d60",
+    "bookmarks": {
+      "reason": "not bookmarked",
+      "remediation": "Bookmark it with native_bookmark_add.",
+      "state": "unavailable"
+    },
+    "comment": {
+      "reason": "no comment here",
+      "remediation": "Add one with native_comment_write.",
+      "state": "unavailable"
+    },
+    "function": {
+      "reason": "not inside any discovered function",
+      "remediation": "Run native_functions_list or native_functions_search to find nearby functions.",
+      "state": "unavailable"
+    },
+    "inline_comment": {
+      "reason": "no inline comment here",
+      "remediation": "Add one with native_inline_comment_write.",
+      "state": "unavailable"
+    },
+    "name": {
+      "reason": "no name at this address",
+      "remediation": "Give it one with native_name_set.",
+      "state": "unavailable"
+    }
+  },
+  "summary": "Context for 0x140ae1d60.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140ae1d60"
+    }
+  ],
+  "links": []
+}

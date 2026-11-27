@@ -1,0 +1,222 @@
+{
+  "id": "ev_683102bb04665d2e314ee793604ac6d4194a149629153823a414cdac16fcd866",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_function_show",
+  "params": {
+    "function": "0x140ae48c0"
+  },
+  "result": {
+    "basic_blocks": 42,
+    "body_ranges": [
+      [
+        "0x140ae48c0",
+        "0x140ae491a"
+      ],
+      [
+        "0x140ae491a",
+        "0x140ae491f"
+      ],
+      [
+        "0x140ae491f",
+        "0x140ae4932"
+      ],
+      [
+        "0x140ae4932",
+        "0x140ae4936"
+      ],
+      [
+        "0x140ae4936",
+        "0x140ae4940"
+      ],
+      [
+        "0x140ae4940",
+        "0x140ae4949"
+      ],
+      [
+        "0x140ae4949",
+        "0x140ae494b"
+      ],
+      [
+        "0x140ae494b",
+        "0x140ae494e"
+      ],
+      [
+        "0x140ae494e",
+        "0x140ae4967"
+      ],
+      [
+        "0x140ae4967",
+        "0x140ae4970"
+      ],
+      [
+        "0x140ae4970",
+        "0x140ae498c"
+      ],
+      [
+        "0x140ae498c",
+        "0x140ae4994"
+      ],
+      [
+        "0x140ae4994",
+        "0x140ae49c7"
+      ],
+      [
+        "0x140ae49c7",
+        "0x140ae49f5"
+      ],
+      [
+        "0x140ae49f5",
+        "0x140ae49fd"
+      ],
+      [
+        "0x140ae49fd",
+        "0x140ae4a45"
+      ],
+      [
+        "0x140ae4a45",
+        "0x140ae4aff"
+      ],
+      [
+        "0x140ae4b16",
+        "0x140ae4b28"
+      ],
+      [
+        "0x140ae4b28",
+        "0x140ae4b34"
+      ],
+      [
+        "0x140ae4b34",
+        "0x140ae4b48"
+      ],
+      [
+        "0x140ae4b48",
+        "0x140ae4b51"
+      ],
+      [
+        "0x140ae4b51",
+        "0x140ae4b56"
+      ],
+      [
+        "0x140ae4b56",
+        "0x140ae4b79"
+      ],
+      [
+        "0x140ae4b79",
+        "0x140ae4b89"
+      ],
+      [
+        "0x140ae4b89",
+        "0x140ae4b9b"
+      ],
+      [
+        "0x140ae4b9b",
+        "0x140ae4bbe"
+      ],
+      [
+        "0x140ae4bbe",
+        "0x140ae4be9"
+      ],
+      [
+        "0x140ae4be9",
+        "0x140ae4bf7"
+      ],
+      [
+        "0x140ae4bf7",
+        "0x140ae4c0e"
+      ],
+      [
+        "0x140ae4c0e",
+        "0x140ae4c27"
+      ],
+      [
+        "0x140ae4c27",
+        "0x140ae4c2c"
+      ],
+      [
+        "0x140ae4c2c",
+        "0x140ae4c4e"
+      ],
+      [
+        "0x140ae4c4e",
+        "0x140ae4c56"
+      ],
+      [
+        "0x140ae4c56",
+        "0x140ae4c9b"
+      ],
+      [
+        "0x140ae4c9b",
+        "0x140ae4ca3"
+      ],
+      [
+        "0x140ae4ca3",
+        "0x140ae4ccf"
+      ],
+      [
+        "0x140ae4ccf",
+        "0x140ae4cd8"
+      ],
+      [
+        "0x140ae4cd8",
+        "0x140ae4ce4"
+      ],
+      [
+        "0x140ae4ce4",
+        "0x140ae4cf6"
+      ],
+      [
+        "0x140ae4cf6",
+        "0x140ae4cff"
+      ],
+      [
+        "0x140ae4cff",
+        "0x140ae4d27"
+      ],
+      [
+        "0x140ae4d27",
+        "0x140ae4d2e"
+      ]
+    ],
+    "callers": 4,
+    "calls_out": 18,
+    "default_name": "sub_140ae48c0",
+    "discovered_by": "function_starts",
+    "end": "0x140ae4d2e",
+    "entry": "0x140ae48c0",
+    "instructions": 256,
+    "jump_tables": [],
+    "name": "sub_140ae48c0",
+    "name_source": "generated",
+    "returns": true,
+    "signature": "int64_t sub_140ae48c0(int64_t rdx, int64_t r8)",
+    "size": 1111,
+    "tail_calls": 0,
+    "thunk_of": null,
+    "truncated": false,
+    "unresolved_indirect_jumps": 0
+  },
+  "summary": "sub_140ae48c0 at 0x140ae48c0: 1111 bytes in 42 blocks.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140ae48c0"
+    }
+  ],
+  "links": []
+}

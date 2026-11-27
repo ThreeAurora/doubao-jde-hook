@@ -1,0 +1,246 @@
+{
+  "id": "ev_eed033b0e1dc07b7f6147f1e49db35903a1575e0c0479939d046fa0864a16d35",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 200,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "Pinyin26"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x141610850",
+        "references": [
+          {
+            "from": "0x1406981c8",
+            "function": "sub_140698180"
+          }
+        ],
+        "section": ".rdata",
+        "text": "pinyin26"
+      },
+      {
+        "address": "0x141611768",
+        "references": [
+          {
+            "from": "0x140ac76c5",
+            "function": "sub_140ac76a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Pinyin26IdleState"
+      },
+      {
+        "address": "0x1416117d0",
+        "references": [
+          {
+            "from": "0x140ac7685",
+            "function": "sub_140ac7660"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Pinyin26ConvertState"
+      },
+      {
+        "address": "0x141611d58",
+        "references": [
+          {
+            "from": "0x140acd9c6",
+            "function": "sub_140acd900"
+          },
+          {
+            "from": "0x140acda65",
+            "function": "sub_140acd900"
+          },
+          {
+            "from": "0x140acea27",
+            "function": "sub_140acd900"
+          }
+        ],
+        "section": ".rdata",
+        "text": "shell::Pinyin26Mode::LoadConfig"
+      },
+      {
+        "address": "0x141611d80",
+        "references": [
+          {
+            "from": "0x140acd9b2",
+            "function": "sub_140acd900"
+          },
+          {
+            "from": "0x140acda6c",
+            "function": "sub_140acd900"
+          }
+        ],
+        "section": ".rdata",
+        "text": "C:\\Workfolder\\oime\\obric-ime5\\src\\shell\\src\\pinyin26\\pinyin26_mode.cpp"
+      },
+      {
+        "address": "0x141612508",
+        "references": [
+          {
+            "from": "0x140adb4cc",
+            "function": "sub_140adb370"
+          },
+          {
+            "from": "0x140adb5b5",
+            "function": "sub_140adb370"
+          },
+          {
+            "from": "0x140adb609",
+            "function": "sub_140adb370"
+          }
+        ],
+        "section": ".rdata",
+        "text": "shell::Pinyin26IdleState::HandleEnSwitch"
+      },
+      {
+        "address": "0x141612540",
+        "references": [
+          {
+            "from": "0x140adb4b8",
+            "function": "sub_140adb370"
+          },
+          {
+            "from": "0x140adb5bc",
+            "function": "sub_140adb370"
+          },
+          {
+            "from": "0x140adb602",
+            "function": "sub_140adb370"
+          }
+        ],
+        "section": ".rdata",
+        "text": "C:\\Workfolder\\oime\\obric-ime5\\src\\shell\\src\\pinyin26\\pinyin26_state_idle.cpp"
+      },
+      {
+        "address": "0x141612a88",
+        "references": [
+          {
+            "from": "0x140ae2577",
+            "function": "sub_140ae23a0"
+          },
+          {
+            "from": "0x140ae2660",
+            "function": "sub_140ae23a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "shell::Pinyin26ConvertState::HandleEnSwitch"
+      },
+      {
+        "address": "0x141612ac0",
+        "references": [
+          {
+            "from": "0x140ae2563",
+            "function": "sub_140ae23a0"
+          },
+          {
+            "from": "0x140ae2667",
+            "function": "sub_140ae23a0"
+          },
+          {
+            "from": "0x140ae4a65",
+            "function": "sub_140ae48c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "C:\\Workfolder\\oime\\obric-ime5\\src\\shell\\src\\pinyin26\\pinyin26_state_convert.cpp"
+      },
+      {
+        "address": "0x141612ba8",
+        "references": [
+          {
+            "from": "0x140ae4a7f",
+            "function": "sub_140ae48c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "shell::Pinyin26ConvertState::SelectCand"
+      },
+      {
+        "address": "0x1418b15e0",
+        "references": [],
+        "section": ".rdata",
+        "text": "Engine::Convert convert failed, CreateLattice failed (kPinYin26Key)"
+      },
+      {
+        "address": "0x1419f0430",
+        "references": [
+          {
+            "from": "0x141e19998",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Pinyin26KeyPinyin9Key"
+      },
+      {
+        "address": "0x141e2e670",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVPinyin26IdleState@shell@@"
+      },
+      {
+        "address": "0x141e2e6a0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVPinyin26ConvertState@shell@@"
+      },
+      {
+        "address": "0x141e2e7a0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Ref_count_obj@VPinyin26Mode@shell@@@std@@"
+      },
+      {
+        "address": "0x141e2e880",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Ref_count_obj@VPinyin26IdleState@shell@@@std@@"
+      },
+      {
+        "address": "0x141e2e8d0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Ref_count_obj@VPinyin26ConvertState@shell@@@std@@"
+      },
+      {
+        "address": "0x141e2eaf0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVPinyin26Mode@shell@@"
+      }
+    ],
+    "total": 18
+  },
+  "summary": "18 strings match \"Pinyin26\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 18,
+    "total": 18
+  },
+  "locations": [],
+  "links": []
+}

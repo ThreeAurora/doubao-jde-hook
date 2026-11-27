@@ -1,0 +1,49 @@
+{
+  "id": "ev_09e48ccfb9d421173e1a7e50e19eb8c958a872b2f963c4dc129fb18047cfd3be",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 20,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "AVEngine@pinyin@oime_engine"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x141e39900",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVEngine@pinyin@oime_engine@@"
+      }
+    ],
+    "total": 1
+  },
+  "summary": "1 strings match \"AVEngine@pinyin@oime_engine\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

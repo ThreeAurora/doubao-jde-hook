@@ -1,0 +1,42 @@
+{
+  "id": "ev_16e7e14e340a736763f6504c0a68ad9647f023a6fe69867c0f9e3191fe7d182a",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x141e2e680",
+    "length": 128
+  },
+  "result": {
+    "address": "0x141e2e680",
+    "ascii": "State@shell@@...(..A.............?AVPinyin26ConvertState@shell@@........(..A.............?AVEnglish26IdleState@shell@@..(..A....",
+    "file_offset": 31643776,
+    "hex": "5374617465407368656c6c404000000028c6aa410100000000000000000000002e3f415650696e79696e3236436f6e766572745374617465407368656c6c4040000000000000000028c6aa410100000000000000000000002e3f4156456e676c697368323649646c655374617465407368656c6c4040000028c6aa4101000000",
+    "length": 128
+  },
+  "summary": "128 bytes at 0x141e2e680.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 128,
+    "total": 128
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x141e2e680"
+    }
+  ],
+  "links": []
+}

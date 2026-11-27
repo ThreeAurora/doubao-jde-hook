@@ -1,0 +1,903 @@
+{
+  "id": "ev_729d67cc23086d9bc67320618be36366442351ad3468b7cf355cdf66c0572971",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 200,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "candidate"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1415dd2d8",
+        "references": [
+          {
+            "from": "0x140874926",
+            "function": "sub_140873b40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_page_shortcut"
+      },
+      {
+        "address": "0x1415dd408",
+        "references": [
+          {
+            "from": "0x140871720",
+            "function": "sub_140871710"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate"
+      },
+      {
+        "address": "0x1415e9290",
+        "references": [
+          {
+            "from": "0x14086a416",
+            "function": "sub_14086a320"
+          },
+          {
+            "from": "0x14086a5dc",
+            "function": "sub_14086a320"
+          },
+          {
+            "from": "0x14086a774",
+            "function": "sub_14086a320"
+          },
+          {
+            "from": "0x14086b0c7",
+            "function": "sub_14086a320"
+          },
+          {
+            "from": "0x14086b1d6",
+            "function": "sub_14086a320"
+          },
+          {
+            "from": "0x14086b208",
+            "function": "sub_14086a320"
+          },
+          {
+            "from": "0x14086b75a",
+            "function": "sub_14086a320"
+          }
+        ],
+        "section": ".rdata",
+        "text": "server::Controller::MaybeRequestImeNetCloudCandidate"
+      },
+      {
+        "address": "0x1415e9c50",
+        "references": [
+          {
+            "from": "0x14085eaed",
+            "function": "sub_14085e250"
+          }
+        ],
+        "section": ".rdata",
+        "text": "ime_net aggregate candidates aggregate_id={} series={} cand_count={} focus_idx={} before_count={} dump_count={}"
+      },
+      {
+        "address": "0x1415ec560",
+        "references": [
+          {
+            "from": "0x1408a5bb9",
+            "function": "sub_1408a5910"
+          }
+        ],
+        "section": ".rdata",
+        "text": "[ReturnSend][experience] candidate captured before_len={} after_len={}"
+      },
+      {
+        "address": "0x1415ec5b0",
+        "references": [
+          {
+            "from": "0x1408a59f6",
+            "function": "sub_1408a5910"
+          },
+          {
+            "from": "0x1408a5be2",
+            "function": "sub_1408a5910"
+          },
+          {
+            "from": "0x1408a5c55",
+            "function": "sub_1408a5910"
+          }
+        ],
+        "section": ".rdata",
+        "text": "server::ExperienceImprovementController::CaptureReturnSendCandidate"
+      },
+      {
+        "address": "0x1415ec5f8",
+        "references": [
+          {
+            "from": "0x1408a5a31",
+            "function": "sub_1408a5910"
+          }
+        ],
+        "section": ".rdata",
+        "text": "[ReturnSend][experience] CaptureReturnSendCandidate"
+      },
+      {
+        "address": "0x1415ec778",
+        "references": [
+          {
+            "from": "0x1408a61dc",
+            "function": "sub_1408a6130"
+          }
+        ],
+        "section": ".rdata",
+        "text": "[ReturnSend][experience] cleared candidate"
+      },
+      {
+        "address": "0x1415ec7b0",
+        "references": [
+          {
+            "from": "0x1408a6205",
+            "function": "sub_1408a6130"
+          }
+        ],
+        "section": ".rdata",
+        "text": "server::ExperienceImprovementController::ClearReturnSendCandidate"
+      },
+      {
+        "address": "0x1415f6ec0",
+        "references": [
+          {
+            "from": "0x14094000a",
+            "function": "sub_14093fe30"
+          },
+          {
+            "from": "0x14094001d",
+            "function": "sub_14093fe30"
+          },
+          {
+            "from": "0x140940038",
+            "function": "sub_14093fe30"
+          },
+          {
+            "from": "0x14094205b",
+            "function": "sub_140941e70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "showWubiCandidateHint"
+      },
+      {
+        "address": "0x1415f7078",
+        "references": [
+          {
+            "from": "0x140940830",
+            "function": "sub_14093fe30"
+          },
+          {
+            "from": "0x140940843",
+            "function": "sub_14093fe30"
+          },
+          {
+            "from": "0x14094085e",
+            "function": "sub_14093fe30"
+          },
+          {
+            "from": "0x1409424f1",
+            "function": "sub_140941e70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "enableCloudCandidate"
+      },
+      {
+        "address": "0x141602770",
+        "references": [
+          {
+            "from": "0x1409e48ea",
+            "function": "sub_1409e0ae0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "super transfer copy candidate accepted: rich={} text_bytes={} images={}"
+      },
+      {
+        "address": "0x141609d80",
+        "references": [
+          {
+            "from": "0x140a5690a",
+            "function": "sub_140a56460"
+          },
+          {
+            "from": "0x140a58570",
+            "function": "sub_140a57640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_hash"
+      },
+      {
+        "address": "0x14160a508",
+        "references": [
+          {
+            "from": "0x140a64c41",
+            "function": "sub_140a638a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "\\candidate"
+      },
+      {
+        "address": "0x14160a668",
+        "references": [
+          {
+            "from": "0x140a5f0df",
+            "function": "sub_140a5e620"
+          }
+        ],
+        "section": ".rdata",
+        "text": "import_candidate"
+      },
+      {
+        "address": "0x1416138e8",
+        "references": [
+          {
+            "from": "0x140af62c1",
+            "function": "sub_140af6080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "[Wubi] skip fifth code commit: pinyin-mix candidate present"
+      },
+      {
+        "address": "0x141616a88",
+        "references": [
+          {
+            "from": "0x140b1895b",
+            "function": "sub_140b182f0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "reason=no_update_candidate"
+      },
+      {
+        "address": "0x141616ae8",
+        "references": [
+          {
+            "from": "0x140b18e6a",
+            "function": "sub_140b182f0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "reason=candidate_changed"
+      },
+      {
+        "address": "0x141617b90",
+        "references": [
+          {
+            "from": "0x140b2ce31",
+            "function": "sub_140b2cad0"
+          },
+          {
+            "from": "0x140b2de4d",
+            "function": "sub_140b2dcf0"
+          },
+          {
+            "from": "0x140b8449c",
+            "function": "sub_140b84430"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate"
+      },
+      {
+        "address": "0x141617bf0",
+        "references": [
+          {
+            "from": "0x140b2d0cb",
+            "function": "sub_140b2cad0"
+          },
+          {
+            "from": "0x140b2d0e8",
+            "function": "sub_140b2cad0"
+          },
+          {
+            "from": "0x140b2df6f",
+            "function": "sub_140b2dcf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_unread"
+      },
+      {
+        "address": "0x141617e90",
+        "references": [
+          {
+            "from": "0x140b2d9b5",
+            "function": "sub_140b2cad0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "update_ui_candidate_invalid"
+      },
+      {
+        "address": "0x14161faa0",
+        "references": [
+          {
+            "from": "0x140b844d0",
+            "function": "sub_140b84430"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_more"
+      },
+      {
+        "address": "0x141624a40",
+        "references": [
+          {
+            "from": "0x140bc5937",
+            "function": "sub_140bc5870"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_row_highlight"
+      },
+      {
+        "address": "0x141727edc",
+        "references": [],
+        "section": ".rdata",
+        "text": "resourcescountriesquestionsequipmentcommunityavailablehighlightDTD/xhtmlmarketingknowledgesomethingcontainerdirectionsubscribeadvertisecharacter\" value=\"</select>Australia\" class=\"situationauthorityfollowingprimarilyoperationchallengedevelopedanonymousfunction functionscompaniesstructureagreement\" title=\"potentialeducationargumentssecondarycopyrightlanguagesexclusivecondition</form>\r\nstatementattentionBiography} else {\nsolutionswhen the Analyticstemplatesdangeroussatellitedocumentspublisherimportantprototypeinfluence&raquo;</effectivegenerallytransformbeautifultransportorganizedpublishedprominentuntil thethumbnailNational .focus();over the migrationannouncedfooter\">\nexceptionless thanexpensiveformationframeworkterritoryndicationcurrentlyclassNamecriticismtraditionelsewhereAlexanderappointedmaterialsbroadcastmentionedaffiliate</option>treatmentdifferent/default.Presidentonclick=\"biographyotherwisepermanentFrançaisHollywoodexpansionstandards</style>\nreductionDecember preferredCambridgeopponentsBusiness confusion>\n<title>presentedexplaineddoes not worldwideinterfacepositionsnewspaper</table>\nmountainslike the essentialfinancialselectionaction=\"/abandonedEducationparseInt(stabilityunable to</title>\nrelationsNote thatefficientperformedtwo yearsSince thethereforewrapper\">alternateincreasedBattle ofperceivedtrying tonecessaryportrayedelectionsElizabeth</iframe>discoveryinsurances.length;legendaryGeographycandidatecorporatesometimesservices.inherited</strong>CommunityreligiouslocationsCommitteebuildingsthe worldno longerbeginningreferencecannot befrequencytypicallyinto the relative;recordingpresidentinitiallytechniquethe otherit can beexistenceunderlinethis timetelephoneitemscopepracticesadvantage);return For otherprovidingdemocracyboth the extensivesufferingsupportedcomputers functionpracticalsaid thatit may beEnglish</from the scheduleddownloads</label>\nsuspectedmargin: 0spiritual</head>\n\nmicrosoftgraduallydiscussedhe becameexecutivejquery.jshouseholdconfirmedpurchasedliterallydestroyedup to thevariationremainingit is notcenturiesJapanese among thecompletedalgorithminterestsrebellionundefinedencourageresizableinvolvingsensitiveuniversalprovision(althoughfeaturingconducted), which continued-header\">February numerous overflow:componentfragmentsexcellentcolspan=\"technicalnear the Advanced source ofexpressedHong Kong Facebookmultiple mechanismelevationoffensive</form>\n\tsponsoreddocument.or &quot;there arethose whomovementsprocessesdifficultsubmittedrecommendconvincedpromoting\" width=\".replace(classicalcoalitionhis firstdecisionsassistantindicatedevolution-wrapper\"enough toalong thedelivered-->\r\n<!--American protectedNovember </style><furnitureInternet  onblur=\"suspendedrecipientbased on Moreover,abolishedcollectedwere madeemotionalemergencynarrativeadvocatespx;bordercommitteddir=\"ltr\"employeesresearch. selectedsuccessorcustomersdisplayedSeptemberaddClass(Facebook suggestedand lateroperatingelaborateSometimesInstitutecertainlyinstalledfollowersJerusalemthey havecomputinggeneratedprovincesguaranteearbitraryrecognizewanted topx;width:theory ofbehaviourWhile theestimatedbegan to it becamemagnitudemust havemore thanDirectoryextensionsecretarynaturallyoccurringvariablesgiven theplatform.</label><failed tocompoundskinds of societiesalongside --&gt;\n\nsouthwestthe rightradiationmay have unescape(spoken in\" href=\"/programmeonly the come fromdirectoryburied ina similarthey were</font></Norwegianspecifiedproducingpassenger(new DatetemporaryfictionalAfter theequationsdownload.regularlydeveloperabove thelinked tophenomenaperiod oftooltip\">substanceautomaticaspect ofAmong theconnectedestimatesAir Forcesystem ofobjectiveimmediatemaking itpaintingsconqueredare stillproceduregrowth ofheaded byEuropean divisionsmoleculesfranchiseintentionattractedchildhoodalso useddedicatedsingaporedegree offather ofconflicts</a></p>\ncame fromwere usednote thatreceivingExecutiveeven moreaccess tocommanderPoliticalmusiciansdeliciousprisonersadvent ofUTF-8\" /><![CDATA[\">ContactSouthern bgcolor=\"series of. It was in Europepermittedvalidate.appearingofficialsseriously-l"
+      },
+      {
+        "address": "0x14189ea40",
+        "references": [
+          {
+            "from": "0x14069d57f",
+            "function": "sub_14069d4b0"
+          },
+          {
+            "from": "0x1406a470f",
+            "function": "sub_1406a4640"
+          },
+          {
+            "from": "0x1406a60ff",
+            "function": "sub_1406a6030"
+          },
+          {
+            "from": "0x1406a931f",
+            "function": "sub_1406a9250"
+          },
+          {
+            "from": "0x1406aa52f",
+            "function": "sub_1406aa460"
+          },
+          {
+            "from": "0x1406ab99f",
+            "function": "sub_1406ab8d0"
+          },
+          {
+            "from": "0x1406b7d7f",
+            "function": "sub_1406b7cb0"
+          },
+          {
+            "from": "0x1406bdb6f",
+            "function": "sub_1406bdaa0"
+          },
+          {
+            "from": "0x1406c178f",
+            "function": "sub_1406c16c0"
+          },
+          {
+            "from": "0x1406cd2df",
+            "function": "sub_1406cd210"
+          },
+          {
+            "from": "0x1406d337f",
+            "function": "sub_1406d32b0"
+          },
+          {
+            "from": "0x140705ebf",
+            "function": "sub_140705df0"
+          },
+          {
+            "from": "0x14072036f",
+            "function": "sub_1407202a0"
+          },
+          {
+            "from": "0x14074264f",
+            "function": "sub_140742580"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_check_count"
+      },
+      {
+        "address": "0x14189ea58",
+        "references": [
+          {
+            "from": "0x14069d5ac",
+            "function": "sub_14069d4b0"
+          },
+          {
+            "from": "0x1406a473c",
+            "function": "sub_1406a4640"
+          },
+          {
+            "from": "0x1406a612c",
+            "function": "sub_1406a6030"
+          },
+          {
+            "from": "0x1406a934c",
+            "function": "sub_1406a9250"
+          },
+          {
+            "from": "0x1406aa55c",
+            "function": "sub_1406aa460"
+          },
+          {
+            "from": "0x1406ab9cc",
+            "function": "sub_1406ab8d0"
+          },
+          {
+            "from": "0x1406b7dac",
+            "function": "sub_1406b7cb0"
+          },
+          {
+            "from": "0x1406bdb9c",
+            "function": "sub_1406bdaa0"
+          },
+          {
+            "from": "0x1406c17bc",
+            "function": "sub_1406c16c0"
+          },
+          {
+            "from": "0x1406cd30c",
+            "function": "sub_1406cd210"
+          },
+          {
+            "from": "0x1406d33ac",
+            "function": "sub_1406d32b0"
+          },
+          {
+            "from": "0x140705eec",
+            "function": "sub_140705df0"
+          },
+          {
+            "from": "0x14072039c",
+            "function": "sub_1407202a0"
+          },
+          {
+            "from": "0x14074267c",
+            "function": "sub_140742580"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_filter_count"
+      },
+      {
+        "address": "0x14189ea70",
+        "references": [
+          {
+            "from": "0x14069d5d8",
+            "function": "sub_14069d4b0"
+          },
+          {
+            "from": "0x1406a4768",
+            "function": "sub_1406a4640"
+          },
+          {
+            "from": "0x1406a6158",
+            "function": "sub_1406a6030"
+          },
+          {
+            "from": "0x1406a9378",
+            "function": "sub_1406a9250"
+          },
+          {
+            "from": "0x1406aa588",
+            "function": "sub_1406aa460"
+          },
+          {
+            "from": "0x1406ab9f8",
+            "function": "sub_1406ab8d0"
+          },
+          {
+            "from": "0x1406b7dd8",
+            "function": "sub_1406b7cb0"
+          },
+          {
+            "from": "0x1406bdbc8",
+            "function": "sub_1406bdaa0"
+          },
+          {
+            "from": "0x1406c17e8",
+            "function": "sub_1406c16c0"
+          },
+          {
+            "from": "0x1406cd338",
+            "function": "sub_1406cd210"
+          },
+          {
+            "from": "0x1406d33d8",
+            "function": "sub_1406d32b0"
+          },
+          {
+            "from": "0x140705f18",
+            "function": "sub_140705df0"
+          },
+          {
+            "from": "0x1407203c8",
+            "function": "sub_1407202a0"
+          },
+          {
+            "from": "0x1407426a8",
+            "function": "sub_140742580"
+          }
+        ],
+        "section": ".rdata",
+        "text": "candidate_filter_by_single_count"
+      },
+      {
+        "address": "0x1418ad6d0",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::english::Engine::ConvertBySysDict(class oime_engine::english::CandidateUnique &,int &,int &)"
+      },
+      {
+        "address": "0x1418ad750",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::english::Engine::ConvertByUserDict(class oime_engine::english::CandidateUnique &,int &,int &)"
+      },
+      {
+        "address": "0x1418ad7d0",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::english::Engine::ConvertByCorrect(class oime_engine::english::CandidateUnique &,int,int)"
+      },
+      {
+        "address": "0x1418b17e0",
+        "references": [],
+        "section": ".rdata",
+        "text": "class std::vector<class oime_engine::pinyin::CandidateInner *,class std::allocator<class oime_engine::pinyin::CandidateInner *> > __cdecl oime_engine::pinyin::Engine::MakeCorrectResult(void)"
+      },
+      {
+        "address": "0x1418b18a0",
+        "references": [],
+        "section": ".rdata",
+        "text": "class std::vector<class oime_engine::pinyin::CandidateInner *,class std::allocator<class oime_engine::pinyin::CandidateInner *> > __cdecl oime_engine::pinyin::Engine::MakeCorrectResult9Key(void)"
+      },
+      {
+        "address": "0x1418b1970",
+        "references": [],
+        "section": ".rdata",
+        "text": "class std::vector<class oime_engine::pinyin::CandidateInner *,class std::allocator<class oime_engine::pinyin::CandidateInner *> > __cdecl oime_engine::pinyin::Engine::MakeIntelligentFuzzyResult(enum oime_engine::CorrectType)"
+      },
+      {
+        "address": "0x1418b4810",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertBySysDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,const class oime_engine::pinyin::SyllableLattice &,bool,class oime_engine::pinyin::CandidateUnique &,unsigned int &)"
+      },
+      {
+        "address": "0x1418b4920",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertByUserDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,const class oime_engine::pinyin::SyllableLattice &,bool &,class oime_engine::pinyin::CandidateUnique &,unsigned int &)"
+      },
+      {
+        "address": "0x1418b4a30",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertByExtensionDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,bool,class oime_engine::pinyin::CandidateUnique &,unsigned int &)"
+      },
+      {
+        "address": "0x1418b4b10",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertBySysBigDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,bool,class oime_engine::pinyin::CandidateUnique &,unsigned int &)"
+      },
+      {
+        "address": "0x1418b4bf0",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertByUsrEnhanceDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,class oime_engine::pinyin::CandidateUnique &)"
+      },
+      {
+        "address": "0x1418b4cc0",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertByContactDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,class oime_engine::pinyin::CandidateUnique &)"
+      },
+      {
+        "address": "0x1418b4d90",
+        "references": [],
+        "section": ".rdata",
+        "text": "int __cdecl oime_engine::pinyin::Engine::ConvertByCloudHotWordDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,unsigned int,bool,class oime_engine::pinyin::CandidateUnique &)"
+      },
+      {
+        "address": "0x1418b4e70",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertBySentence(const enum oime_engine::KeyboardType &,const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const class oime_engine::pinyin::SyllableLattice &,const bool,const int,const enum oime_engine::CorrectType &,const enum oime_engine::FuzzyType &,const int,class oime_engine::pinyin::CandidateUnique &)"
+      },
+      {
+        "address": "0x1418b5070",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertByCloudPrefetch(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,const bool,class oime_engine::pinyin::CandidateUnique &)"
+      },
+      {
+        "address": "0x1418b5410",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertByIncorrectSyllableDict(const class oime_engine::pinyin::SyllableLattice &,unsigned int &,class oime_engine::pinyin::CandidateUnique &)"
+      },
+      {
+        "address": "0x1418b7be8",
+        "references": [],
+        "section": ".rdata",
+        "text": "WubiEngine::Commit index out of range or dummy candidate"
+      },
+      {
+        "address": "0x1418b7cb8",
+        "references": [],
+        "section": ".rdata",
+        "text": "candidate_type:"
+      },
+      {
+        "address": "0x1418cc0d0",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::associate::AssociateBase::Asso(const class oime_engine::pinyin::History *,const class std::basic_string<char16_t,struct std::char_traits<char16_t>,class std::allocator<char16_t> > &,const class std::basic_string<char16_t,struct std::char_traits<char16_t>,class std::allocator<char16_t> > &,const enum oime_engine::CandidateType)"
+      },
+      {
+        "address": "0x1418d3ce0",
+        "references": [],
+        "section": ".rdata",
+        "text": "oime_engine::handwriting::HandWriting::BuildPresentationCandidates"
+      },
+      {
+        "address": "0x1419e3928",
+        "references": [],
+        "section": ".rdata",
+        "text": "WubiSysDict::PrefixSearchCandidates is not loaded"
+      },
+      {
+        "address": "0x1419e3960",
+        "references": [],
+        "section": ".rdata",
+        "text": "oime_engine::wubi::WubiSysDict::PrefixSearchCandidates"
+      },
+      {
+        "address": "0x1419e3998",
+        "references": [],
+        "section": ".rdata",
+        "text": "WubiSysDict::PrefixSearchCandidates pinyin sys dict is not set"
+      },
+      {
+        "address": "0x1419e39d8",
+        "references": [],
+        "section": ".rdata",
+        "text": "WubiSysDict::PrefixSearchCandidatesForPage is not loaded"
+      },
+      {
+        "address": "0x1419e3a18",
+        "references": [],
+        "section": ".rdata",
+        "text": "oime_engine::wubi::WubiSysDict::PrefixSearchCandidatesForPage"
+      },
+      {
+        "address": "0x1419e3a60",
+        "references": [],
+        "section": ".rdata",
+        "text": "WubiSysDict::PrefixSearchCandidatesForPage pinyin sys dict is not set"
+      },
+      {
+        "address": "0x141e34da8",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVCandidateInterface@oime_engine@@"
+      },
+      {
+        "address": "0x141e34de0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVCandidateInner@pinyin@oime_engine@@"
+      },
+      {
+        "address": "0x141e36da0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVCandidateInner@bihua@oime_engine@@"
+      },
+      {
+        "address": "0x141e395d0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_base@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3bf40",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_427ecc3d40bb7fb33d56958d5d164714>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3bfd0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_503a0e534cc3c996b54d8098c115fcf1>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c060",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_4373efa3535eec85a7c827b525acdcef>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c0f0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_0c8bc9f31de0faa9d11a6bb9d94bf0a8>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c180",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_3dd6be1857c9563c0b400ef6a7c7774a>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c210",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_e03e2f4c54bbc20a7d20903525322769>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c2a0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_716cb85254e174ad3be5f0fbb6dd6def>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c330",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_9aa747f999c97331a7ac5cd79a7bd989>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c3c0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_8ec285d0cc747b0bb6aac39de8d47b30>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c450",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_3161b233e27989a31b41d89cb91ca430>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c4e0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_5ab451df81f75636ae6b6b4ae045a0de>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c570",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_6daba13ab46871bdd14230d1d89527d7>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c600",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_c2d3f268a5b30f2119902cc678679249>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c690",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_5056844cfc831d13bdc48ef66344489d>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c720",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_e9e6c963f9bab6753688f58d61aab5ec>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c7b0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_b39abb0b3011be2b50893ca8d356340b>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c840",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_124bd2de50c7a53762aa78a6eeca1f03>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c8d0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_be0edcffd035e321ab178fd42d94216b>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c960",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_a9bd2e0138e374248c5aa13886565913>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3c9f0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_a60a4a010add11fc65ef6233b27eff7f>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3ca80",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_1cf4783c27dec9c6b5deb158a1ed6e81>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3cb10",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_d7cd5e6fe3756ac54987c4e58a2a3e5a>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3cba0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AV?$_Func_impl_no_alloc@V<lambda_75443076299ea5aa8d88217631770a3a>@@XPEAVCandidateInner@pinyin@oime_engine@@@std@@"
+      },
+      {
+        "address": "0x141e3cce0",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVCandidate@wubi@oime_engine@@"
+      },
+      {
+        "address": "0x141e40ef8",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVCandidateInner@english@oime_engine@@"
+      },
+      {
+        "address": "0x141e43cd8",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVCandidateInner@handwriting@oime_engine@@"
+      }
+    ],
+    "total": 83
+  },
+  "summary": "83 strings match \"candidate\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 83,
+    "total": 83
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,55 @@
+{
+  "id": "ev_f25f2ed5c98c3444092134de6f0c6fe101154c7760ccb2b607ef5efbed0bfa6a",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 50,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "ConvertBySysDict"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1418ad6d0",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::english::Engine::ConvertBySysDict(class oime_engine::english::CandidateUnique &,int &,int &)"
+      },
+      {
+        "address": "0x1418b4810",
+        "references": [],
+        "section": ".rdata",
+        "text": "void __cdecl oime_engine::pinyin::Engine::ConvertBySysDict(const enum oime_engine::KeyboardType &,const class oime_engine::pinyin::SyllableLattice &,const class oime_engine::pinyin::SyllableLattice &,bool,class oime_engine::pinyin::CandidateUnique &,unsigned int &)"
+      }
+    ],
+    "total": 2
+  },
+  "summary": "2 strings match \"ConvertBySysDict\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 2,
+    "total": 2
+  },
+  "locations": [],
+  "links": []
+}

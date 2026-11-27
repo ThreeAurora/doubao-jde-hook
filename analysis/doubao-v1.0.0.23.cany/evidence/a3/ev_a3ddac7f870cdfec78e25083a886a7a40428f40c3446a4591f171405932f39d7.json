@@ -1,0 +1,42 @@
+{
+  "id": "ev_a3ddac7f870cdfec78e25083a886a7a40428f40c3446a4591f171405932f39d7",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x140ae1c70",
+    "length": 256
+  },
+  "result": {
+    "address": "0x140ae1c70",
+    "ascii": "H.L$.WH..PH.D$ ....H.\\$hH.t$x..H..H..H.T$8H.I..-.....W....D$(H.N.H..t...A.H.N.H..H.D$(H.L$0D..H.T$(H.L$8...........H.\\$@H..t*.....C....u.H..H.........C....u.H..H...P..H.^.H..t'.....C....u.H..H.......{....u.H..H...P.H.\\$hH.t$xH..P_..........H...............",
+    "file_offset": 11407472,
+    "hex": "48894c2408574883ec5048c7442420feffffff48895c246848897424788bda488bf1488b09488d542438488b4908e82d83fdff900f57c0f30f7f442428488b4e084885c97408f0ff4108488b4e08488b06488944242848894c2430448bc3488d542428488b4c2438e8b3bafdff90bfffffffff488b5c24404885db742a8bc7f00fc1430883f801751e488b03488bcbff108bc7f00fc1430c83f801750a488b03488bcbff500890488b5e084885db74278bc7f00fc1430883f801751b488b03488bcbff10f00fc17b0c83ff017509488b03488bcbff5008488b5c2468488b7424784883c4505fc3cccccccccccccccccc488d05b108b300c3cccccccccccccccc",
+    "length": 256
+  },
+  "summary": "256 bytes at 0x140ae1c70.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 256,
+    "total": 256
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140ae1c70"
+    }
+  ],
+  "links": []
+}

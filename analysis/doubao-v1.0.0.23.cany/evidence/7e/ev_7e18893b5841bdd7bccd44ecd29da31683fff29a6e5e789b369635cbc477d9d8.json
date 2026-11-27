@@ -1,0 +1,43 @@
+{
+  "id": "ev_7e18893b5841bdd7bccd44ecd29da31683fff29a6e5e789b369635cbc477d9d8",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_address_offset_show",
+  "params": {
+    "address": "0x141e2e6a0"
+  },
+  "result": {
+    "address": "0x141e2e6a0",
+    "file_offset": 31643808,
+    "file_offset_hex": "0x1e2d8a0",
+    "file_sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "section": ".data"
+  },
+  "summary": "0x141e2e6a0 is at file offset 0x1e2d8a0 in .data.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x141e2e6a0"
+    },
+    {
+      "kind": "file_offset",
+      "value": "0x1e2d8a0"
+    }
+  ],
+  "links": []
+}

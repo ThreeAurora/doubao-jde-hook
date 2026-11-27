@@ -1,0 +1,66 @@
+{
+  "id": "ev_c5fc63be68a2ab8360e2858d6760e01e9ad5bdcbec8dcb4efc5f0335694fbddc",
+  "subject": {
+    "kind": "pe",
+    "sha256": "fee3566aeb39913707b0afe6afd1c4e0ab84d5c676bf3abe1f9ea265d878cec3",
+    "name": "ImeService.exe"
+  },
+  "operation": "native_function_callers_list",
+  "params": {
+    "function": "0x140ae48c0"
+  },
+  "result": {
+    "address_taken": 0,
+    "callers": [
+      {
+        "caller": "0x140ae1e40",
+        "name": "sub_140ae1e40",
+        "site": "0x140ae1ef4"
+      },
+      {
+        "caller": "0x140ae2ae0",
+        "name": "sub_140ae2ae0",
+        "site": "0x140ae2b5c"
+      },
+      {
+        "caller": "0x140ae3790",
+        "name": "sub_140ae3790",
+        "site": "0x140ae3889"
+      },
+      {
+        "caller": "0x140ae4750",
+        "name": "sub_140ae4750",
+        "site": "0x140ae47c0"
+      }
+    ],
+    "entry": "0x140ae48c0",
+    "function": "sub_140ae48c0"
+  },
+  "summary": "sub_140ae48c0 is called from 4 places.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "direct_calls_only",
+      "message": "callers that reach it through function pointers are not listed (see address_taken)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 4,
+    "total": 4
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140ae48c0"
+    }
+  ],
+  "links": []
+}
