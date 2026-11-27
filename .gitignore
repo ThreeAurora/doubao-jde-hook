@@ -5,3 +5,10 @@ stage2_result.json
 
 # 助手工作目录（记忆/日志），不属于项目源码
 .workbuddy/
+
+# 构建产物与码表数据（体积大，不进版本库）
+doubao-hook-next/dist/
+doubao-hook-next/data/
+doubao-hook-next/tools/
+analysis/__pycache__/
+analysis/*.png
