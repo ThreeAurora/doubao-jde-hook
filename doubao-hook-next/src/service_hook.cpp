@@ -318,21 +318,11 @@ std::vector<std::string> LookupSimple(const std::string& code, std::size_t limit
         table_loaded = true;
         Trace("table entries", table.size());
     }
-    return table.Matches(code, limit, true);
+    return table.Matches(code, limit);
 }
 
-bool LookupHasComplete(const std::string& code) {
-    std::lock_guard<std::mutex> lock(table_mutex);
-    if (!table_loaded) {
-        if (!table.Load(table_path)) {
-            return false;
-        }
-        table_loaded = true;
-    }
-    return table.HasComplete(code);
-}
-
-std::vector<UnifiedEntry> LookupUnified(const std::string& code) {    std::lock_guard<std::mutex> lock(unified_mutex);
+std::vector<UnifiedEntry> LookupUnified(const std::string& code) {
+    std::lock_guard<std::mutex> lock(unified_mutex);
     if (!unified_loaded) {
         unified_loaded = true;
         if (GetFileAttributesW(unified_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -797,12 +787,6 @@ void PrependCodeTable(const unsigned char* engine, void* result) {
                 }
             }
         }
-    }
-
-    // A short form that fills a slot no complete code earned must not sit in
-    // doubao's first position: one real candidate always stays in front of it.
-    if (insert_index == 0 && native_count != 0 && !LookupHasComplete(code)) {
-        insert_index = 1;
     }
 
     // Simple-he candidates are always inserted as a block so the candidate
