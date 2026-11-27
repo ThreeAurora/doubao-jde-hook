@@ -72,6 +72,12 @@ struct ControlState {
     // with a stale insert stamp means we ran and declined.
     volatile LONG last_call_ms;
     volatile LONG last_insert_ms;
+    // Probe installed on the render-side candidate exit (0x113c98f). Counts how
+    // often that path is taken so the loader can tell whether the exit covers
+    // the inputs where the build-side hook goes silent.
+    volatile LONG exit_probe_calls;
+    volatile LONG exit_probe_pad;
+    volatile LONG64 exit_probe_ptr;
 };
 
 // The x64 loader owns the mutex for the life of the session. A stopped loader
@@ -224,6 +230,17 @@ public:
     void MarkInsert() {
         if (state_) {
             InterlockedExchange(&state_->last_insert_ms, static_cast<LONG>(GetTickCount()));
+        }
+    }
+    LONG exit_probe_calls() const {
+        return state_ ? InterlockedCompareExchange(&state_->exit_probe_calls, 0, 0) : 0;
+    }
+    LONG64 exit_probe_ptr() const {
+        return state_ ? InterlockedCompareExchange64(&state_->exit_probe_ptr, 0, 0) : 0;
+    }
+    void SetExitProbePtr(LONG64 value) {
+        if (state_) {
+            InterlockedExchange64(&state_->exit_probe_ptr, value);
         }
     }
     std::string commit_word() const {

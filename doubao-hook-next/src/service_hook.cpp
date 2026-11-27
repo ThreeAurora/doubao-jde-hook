@@ -47,6 +47,15 @@ constexpr std::size_t kNewHookReturn = kNewHookSite + 5;
 constexpr std::array<unsigned char, 5> kNewHookBytes{
     0x45, 0x84, 0xff, 0x75, 0x28,
 };
+// Render-side exit: right before the paging loop asks for the full list size,
+// the code loads the container from [rsp+0x38] with a five-byte lea. Replacing
+// that single instruction with a jump changes no register, no stack slot and no
+// flags that anything after it reads, so the probe is purely observational.
+constexpr std::size_t kNewExitSite = 0x0113c98f;
+constexpr std::size_t kNewExitReturn = kNewExitSite + 5;
+constexpr std::array<unsigned char, 5> kNewExitBytes{
+    0x48, 0x8d, 0x4c, 0x24, 0x38,
+};
 constexpr std::size_t kPageBlock = 0x00f18ac0;
 constexpr std::size_t kCountCallOffset = 3;
 constexpr std::size_t kInputState = 0x00f9a2a0;
@@ -143,6 +152,7 @@ std::wstring aux_path;
 std::wstring debug_path;
 std::wstring log_path;
 std::wstring diag_path;
+std::wstring diag_flag_path;
 bool diag_enabled = false;
 unsigned int diag_writes = 0;
 WIN32_FILE_ATTRIBUTE_DATA loaded_attributes{};
@@ -156,7 +166,22 @@ std::map<wchar_t, std::string> aux_chars;
 std::wstring ToWide(const std::string& text);
 
 void Diag(const char* format, ...) {
-    if (!diag_enabled || diag_path.empty()) {
+    if (diag_path.empty() || diag_flag_path.empty()) {
+        return;
+    }
+    // The flag is re-read once a second so diagnostics can be switched on or off
+    // in the middle of a session. Tying it to Initialize forced a service
+    // restart, which reset the very state that needed to be observed.
+    {
+        static DWORD last_check = 0;
+        const DWORD now = GetTickCount();
+        if (now - last_check >= 1000) {
+            last_check = now;
+            diag_enabled =
+                GetFileAttributesW(diag_flag_path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        }
+    }
+    if (!diag_enabled) {
         return;
     }
     if ((diag_writes++ % 256) == 0) {
@@ -1229,9 +1254,87 @@ DWORD InstallNewCall(HMODULE hook_module, unsigned char* image) {
     return LogInit("candidate hook installed", ERROR_SUCCESS);
 }
 
+// Observational probe on the render-side candidate exit. The counter lives in
+// the same relay page and is bumped with a single lock inc, so no register,
+// stack slot or flag is touched before the original lea is replayed.
+DWORD InstallExitProbe(unsigned char* image, ControlView& control) {
+    // A second Initialize must not allocate a fresh page: the old probe is still
+    // live inside the same image, so just republish its address.
+    static void* installed_page = nullptr;
+    if (installed_page) {
+        control.SetExitProbePtr(reinterpret_cast<LONG64>(installed_page));
+        return ERROR_SUCCESS;
+    }
+    auto* site = image + kNewExitSite;
+    if (std::memcmp(site, kNewExitBytes.data(), kNewExitBytes.size()) != 0) {
+        return LogInit("exit probe signature mismatch", ERROR_INVALID_DATA);
+    }
+    DWORD error = ERROR_SUCCESS;
+    void* page = AllocateRelay(site + kNewExitBytes.size(), error);
+    if (!page) {
+        return LogInit("AllocateRelay exit probe", error);
+    }
+    auto* base = static_cast<unsigned char*>(page);
+    constexpr std::size_t kCodeOffset = 16;
+    std::vector<unsigned char> code;
+    code.reserve(48);
+    // lock inc dword ptr [rip-23]: the counter occupies page+0, the instruction
+    // sits at page+16 and is seven bytes long, so its next address is page+23.
+    code.insert(code.end(), {0xf0, 0xff, 0x05});
+    const std::int32_t counter_disp = -23;
+    const auto* disp_bytes = reinterpret_cast<const unsigned char*>(&counter_disp);
+    code.insert(code.end(), disp_bytes, disp_bytes + 4);
+    code.insert(code.end(), kNewExitBytes.begin(), kNewExitBytes.end());
+    code.insert(code.end(), {0xff, 0x25, 0, 0, 0, 0});
+    const auto return_address = reinterpret_cast<std::uintptr_t>(site + kNewExitBytes.size());
+    const auto* ret_bytes = reinterpret_cast<const unsigned char*>(&return_address);
+    code.insert(code.end(), ret_bytes, ret_bytes + sizeof(return_address));
+
+    std::memcpy(base + kCodeOffset, code.data(), code.size());
+
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    DWORD protection;
+    if (!VirtualProtect(base, system.dwPageSize, PAGE_EXECUTE_READWRITE, &protection)) {
+        error = LogInit("VirtualProtect exit probe", GetLastError());
+        VirtualFree(base, 0, MEM_RELEASE);
+        return error;
+    }
+    FlushInstructionCache(GetCurrentProcess(), base, system.dwPageSize);
+
+    DWORD old_protection;
+    if (!VirtualProtect(site, kNewExitBytes.size(), PAGE_EXECUTE_READWRITE, &old_protection)) {
+        error = LogInit("VirtualProtect exit site", GetLastError());
+        VirtualFree(base, 0, MEM_RELEASE);
+        return error;
+    }
+    std::array<unsigned char, kNewExitBytes.size()> patch{};
+    patch[0] = 0xe9;
+    const auto displacement = static_cast<std::int32_t>(
+        reinterpret_cast<std::intptr_t>(base + kCodeOffset) -
+        reinterpret_cast<std::intptr_t>(site) - 5);
+    std::memcpy(patch.data() + 1, &displacement, sizeof(displacement));
+    std::memcpy(site, patch.data(), patch.size());
+    if (!VirtualProtect(site, kNewExitBytes.size(), old_protection, &old_protection)) {
+        LogInit("VirtualProtect restore exit site", GetLastError());
+    }
+    FlushInstructionCache(GetCurrentProcess(), site, kNewExitBytes.size());
+    installed_page = base;
+    control.SetExitProbePtr(reinterpret_cast<LONG64>(base));
+    return ERROR_SUCCESS;
+}
+
 DWORD InstallCall(HMODULE hook_module, unsigned char* image) {
     if (new_layout) {
-        return InstallNewCall(hook_module, image);
+        const DWORD hook_error = InstallNewCall(hook_module, image);
+        if (hook_error == ERROR_SUCCESS) {
+            ControlView control;
+            const DWORD probe_error = InstallExitProbe(image, control);
+            if (probe_error != ERROR_SUCCESS) {
+                LogInit("exit probe not installed", probe_error);
+            }
+        }
+        return hook_error;
     }
     auto* block = image + layout.page_block;
     if (std::memcmp(block, kPageBlockPrefix.data(), kPageBlockPrefix.size()) != 0) {
@@ -1319,7 +1422,8 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
     debug_path = module_directory + L"debug.flag";
     log_path = module_directory + L"doubao-table-hook.log";
     diag_path = module_directory + L"doubao-table-diag.log";
-    diag_enabled = GetFileAttributesW((module_directory + L"diag.flag").c_str()) !=
+    diag_flag_path = module_directory + L"diag.flag";
+    diag_enabled = GetFileAttributesW(diag_flag_path.c_str()) !=
                    INVALID_FILE_ATTRIBUTES;
     if (!diag_enabled) {
         // Nothing may be written without diag.flag, not even the one-line

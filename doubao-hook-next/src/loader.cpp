@@ -901,6 +901,21 @@ void FlushRawAsLiteral(RawWindowState& state) {
 }
 
 bool IsChineseInputActive(HWND window) {
+    // Doubao is a TSF input method and many hosts are Chromium/Electron windows
+    // where the legacy default IME window does not exist. Asking only that
+    // window made a Chinese session look like English: the raw buffer was
+    // cleared on every key and the service then reported no_raw, so the table
+    // block vanished without any hook actually going missing.
+    HIMC context = ImmGetContext(window);
+    if (context) {
+        DWORD conversion = 0;
+        DWORD sentence = 0;
+        const BOOL queried = ImmGetConversionStatus(context, &conversion, &sentence);
+        ImmReleaseContext(window, context);
+        if (queried) {
+            return (conversion & IME_CMODE_NATIVE) != 0;
+        }
+    }
     const HWND ime_window = ImmGetDefaultIMEWnd(window);
     if (!ime_window) {
         return false;
@@ -1047,13 +1062,24 @@ LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM type, LPARAM data) {
         }
         if (down && shift_key) {
             g_shift_only_down = true;
-            // Doubao keeps its composition alive across a bare Shift. The
-            // usual expectation is that Shift flushes the pending code as
-            // plain English, so do that and let Shift perform its own
-            // Chinese/English toggle afterwards.
+            // Doubao keeps its composition alive across a bare Shift, so a
+            // pending code is flushed as plain English. Only do that when a
+            // composition is actually open: while doubao sits in its own
+            // English mode the letters already reached the control as literal
+            // text, and replaying them here duplicated the word (".apk" became
+            // ".apkapk" after the Shift back to Chinese).
             if (state.length != 0) {
-                Diag("shift flush raw=%s", std::string(state.keys, state.length).c_str());
-                FlushRawAsLiteral(state);
+                if (active_composition) {
+                    Diag("shift flush raw=%s",
+                         std::string(state.keys, state.length).c_str());
+                    FlushRawAsLiteral(state);
+                } else {
+                    Diag("shift drop literal raw=%s",
+                         std::string(state.keys, state.length).c_str());
+                    state.length = 0;
+                    state.keys[0] = '\0';
+                    PublishRaw(state);
+                }
             }
         } else if (up && shift_key) {
             g_shift_only_down = false;
