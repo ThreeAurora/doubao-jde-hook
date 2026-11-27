@@ -60,6 +60,22 @@ std::vector<std::string> AliasVariants(const std::string& code) {
     return variants;
 }
 
+// 1 = complete code (a single character, or two keys per character),
+// 2 = short form (one key per character), 0 = neither.
+int EntryKind(const Entry& entry) {
+    const std::size_t chars = Utf8Length(entry.text);
+    if (chars <= 1) {
+        return 1;
+    }
+    if (entry.code.size() == chars * 2) {
+        return 1;
+    }
+    if (entry.code.size() == chars) {
+        return 2;
+    }
+    return 0;
+}
+
 }  // namespace
 
 bool CodeTable::Load(const std::wstring& path) {
@@ -139,16 +155,22 @@ bool CodeTable::Load(const std::wstring& path) {
     return true;
 }
 
-std::vector<std::string> CodeTable::Matches(const std::string& code, std::size_t limit) const {
+std::vector<std::string> CodeTable::Matches(const std::string& code, std::size_t limit,
+                                            bool full_first) const {
     if (code.empty() || limit == 0) {
         return {};
     }
-    auto collect = [&](const std::string& lookup_code, bool exclude_abbreviated) {
+
+    std::size_t cap = limit;
+    auto collect = [&](const std::string& lookup_code, bool exclude_abbreviated, int wanted) {
         std::vector<std::size_t> matches;
         const auto begin = std::lower_bound(entries_.begin(), entries_.end(), lookup_code,
             [](const Entry& entry, const std::string& value) { return entry.code < value; });
         for (auto it = begin; it != entries_.end() && HasPrefix(it->code, lookup_code); ++it) {
             if (exclude_abbreviated && it->code.size() != Utf8Length(it->text) * 2) {
+                continue;
+            }
+            if (wanted != 0 && EntryKind(*it) != wanted) {
                 continue;
             }
             matches.push_back(static_cast<std::size_t>(std::distance(entries_.begin(), it)));
@@ -167,12 +189,12 @@ std::vector<std::string> CodeTable::Matches(const std::string& code, std::size_t
             return a.order < b.order;
         });
         std::vector<std::string> output;
-        output.reserve(std::min(limit, matches.size()));
+        output.reserve(std::min(cap, matches.size()));
         for (const auto index : matches) {
             const auto& text = entries_[index].text;
             if (std::find(output.begin(), output.end(), text) == output.end()) {
                 output.push_back(text);
-                if (output.size() == limit) {
+                if (output.size() == cap) {
                     break;
                 }
             }
@@ -180,37 +202,76 @@ std::vector<std::string> CodeTable::Matches(const std::string& code, std::size_t
         return output;
     };
 
-    const auto variants = AliasVariants(code);
-    if (variants.size() <= 1) {
-        return collect(code, false);
-    }
-    std::vector<std::vector<std::string>> per_variant;
-    per_variant.reserve(variants.size());
-    for (std::size_t index = 0; index < variants.size(); ++index) {
-        per_variant.push_back(collect(variants[index], index != 0));
-    }
-    std::vector<std::string> output;
-    output.reserve(limit);
-    for (std::size_t rank = 0; output.size() < limit; ++rank) {
-        bool added = false;
-        for (const auto& candidates : per_variant) {
-            if (rank >= candidates.size()) {
-                continue;
-            }
-            const auto& text = candidates[rank];
-            if (std::find(output.begin(), output.end(), text) == output.end()) {
-                output.push_back(text);
-                added = true;
-                if (output.size() == limit) {
-                    break;
+    auto gather = [&](int wanted) {
+        const auto variants = AliasVariants(code);
+        if (variants.size() <= 1) {
+            return collect(code, false, wanted);
+        }
+        std::vector<std::vector<std::string>> per_variant;
+        per_variant.reserve(variants.size());
+        for (std::size_t index = 0; index < variants.size(); ++index) {
+            per_variant.push_back(collect(variants[index], index != 0, wanted));
+        }
+        std::vector<std::string> output;
+        output.reserve(cap);
+        for (std::size_t rank = 0; output.size() < cap; ++rank) {
+            bool added = false;
+            for (const auto& candidates : per_variant) {
+                if (rank >= candidates.size()) {
+                    continue;
+                }
+                const auto& text = candidates[rank];
+                if (std::find(output.begin(), output.end(), text) == output.end()) {
+                    output.push_back(text);
+                    added = true;
+                    if (output.size() == cap) {
+                        break;
+                    }
                 }
             }
+            if (!added) {
+                break;
+            }
         }
-        if (!added) {
-            break;
+        return output;
+    };
+
+    if (!full_first) {
+        cap = limit;
+        return gather(0);
+    }
+    cap = limit;
+    auto output = gather(1);
+    // Below four keys the input is still one syllable or one character: a short
+    // form there would sit next to doubao's own first choice and get picked by
+    // accident, so it stays out entirely.
+    if (output.size() >= cap || code.size() < 4) {
+        return output;
+    }
+    // A complete code keeps every slot it earns. A short form may only fill
+    // the tail of the list, one entry at most, so it can never push a real
+    // candidate out of position and never floods the list.
+    cap = 1;
+    for (const auto& text : gather(2)) {
+        if (std::find(output.begin(), output.end(), text) == output.end()) {
+            output.push_back(text);
         }
     }
     return output;
+}
+
+bool CodeTable::HasComplete(const std::string& code) const {
+    if (code.empty()) {
+        return false;
+    }
+    const auto begin = std::lower_bound(entries_.begin(), entries_.end(), code,
+        [](const Entry& entry, const std::string& value) { return entry.code < value; });
+    for (auto it = begin; it != entries_.end() && HasPrefix(it->code, code); ++it) {
+        if (EntryKind(*it) == 1) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace doubao_table
