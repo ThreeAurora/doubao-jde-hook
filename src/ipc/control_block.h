@@ -1,14 +1,13 @@
 #pragma once
 
 #ifdef _WIN32
-#include "core/reset_ring.h"
+#include "core/reset_queue.h"
 #include "target/patch_verify.h"
 
 #include <windows.h>
 
 #include <cstddef>
 #include <cstring>
-#include <new>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,8 +16,9 @@ namespace doubao_table::ipc {
 
 inline constexpr wchar_t kLoaderMutex[] = L"Local\\DoubaoTableHook.Loader";
 inline constexpr wchar_t kTrayMutex[] = L"Local\\DoubaoTableHook.Tray";
+inline constexpr wchar_t kResetQueueMutex[] = L"Local\\DoubaoTableHook.ResetQueue";
 inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control";
-inline constexpr LONG kProtocolVersion = 6;
+inline constexpr LONG kProtocolVersion = 7;
 
 // Tear-free cross-process fixed-size string slot protected by a seqlock.
 template <std::size_t Capacity>
@@ -150,11 +150,11 @@ struct ControlBlock {
     volatile LONG candidate_ready_seq;
     SeqlockText<64> candidate_ready_code;
 
-    // Foreground context (foreground_pid by loader; composition_active & multi-client
-    // MPSC external reset ring written by client TSF hooks).
+    // Foreground context (foreground_pid by loader; composition_active & mutex-protected
+    // external reset queue written by client TSF hooks).
     volatile LONG foreground_pid;
     volatile LONG composition_active;
-    core::ResetRingBuffer external_resets;
+    core::ResetQueueData external_resets;
 
     // Service health & diagnostics telemetry (written by service, read by loader).
     volatile LONG service_hook_result;
@@ -197,12 +197,16 @@ public:
         if (view &&
             InterlockedCompareExchange(&view->protocol_version, 0, 0) == kProtocolVersion) {
             state_ = view;
+            reset_mutex_ = OpenMutexW(SYNCHRONIZE, FALSE, kResetQueueMutex);
         } else if (view) {
             UnmapViewOfFile(view);
         }
     }
 
     ~ControlView() {
+        if (reset_mutex_) {
+            CloseHandle(reset_mutex_);
+        }
         if (state_) {
             UnmapViewOfFile(state_);
         }
@@ -251,11 +255,19 @@ public:
         }
     }
     void RequestExternalReset(DWORD pid, LONG64 hwnd_value) {
-        if (!state_) {
+        if (!state_ || !reset_mutex_) {
             return;
         }
-        state_->external_resets.Push(static_cast<std::uint32_t>(pid),
-                                     static_cast<std::uint64_t>(hwnd_value));
+        const DWORD wait = WaitForSingleObject(reset_mutex_, 10);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+            return;
+        }
+        if (wait == WAIT_ABANDONED) {
+            core::ResetQueueSanitizeAfterAbandon(state_->external_resets);
+        }
+        core::ResetQueuePush(state_->external_resets, static_cast<std::uint32_t>(pid),
+                             static_cast<std::uint64_t>(hwnd_value));
+        ReleaseMutex(reset_mutex_);
     }
     void SetCacheReady(std::string_view code, LONG sequence) {
         if (!state_) {
@@ -296,6 +308,7 @@ public:
 
 private:
     ControlBlock* state_ = nullptr;
+    HANDLE reset_mutex_ = nullptr;
 };
 
 // Owner view held exclusively by the Loader process.
@@ -314,6 +327,11 @@ public:
             error_out = wait == WAIT_TIMEOUT ? ERROR_ALREADY_EXISTS : GetLastError();
             return false;
         }
+        reset_mutex_ = CreateMutexW(nullptr, FALSE, kResetQueueMutex);
+        if (!reset_mutex_) {
+            error_out = GetLastError();
+            return false;
+        }
         mapping_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
                                       sizeof(ControlBlock), kControlMapping);
         if (!mapping_) {
@@ -326,8 +344,8 @@ public:
             error_out = GetLastError();
             return false;
         }
-        new (state_) ControlBlock{};
-        state_->external_resets.Reset();
+        std::memset(state_, 0, sizeof(ControlBlock));
+        core::ResetQueueInit(state_->external_resets);
         InterlockedExchange(&state_->protocol_version, kProtocolVersion);
         InterlockedExchange(&state_->insert_enabled, 1);
         InterlockedExchange(&state_->alias_enabled, 1);
@@ -340,6 +358,9 @@ public:
         }
         if (mapping_) {
             CloseHandle(mapping_);
+        }
+        if (reset_mutex_) {
+            CloseHandle(reset_mutex_);
         }
         if (owns_mutex_) {
             ReleaseMutex(owner_);
@@ -413,10 +434,21 @@ public:
         return state_ && InterlockedCompareExchange(&state_->composition_active, 0, 0) != 0;
     }
     std::vector<core::ExternalResetEvent> DrainExternalResets(std::int32_t& cursor_seq) const {
-        if (!state_) {
+        if (!state_ || !reset_mutex_) {
             return {};
         }
-        return state_->external_resets.Drain(cursor_seq);
+        // Short 5ms wait keeps WH_KEYBOARD_LL responsive; on timeout we simply
+        // retry on the next keystroke without losing queued events.
+        const DWORD wait = WaitForSingleObject(reset_mutex_, 5);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+            return {};
+        }
+        if (wait == WAIT_ABANDONED) {
+            core::ResetQueueSanitizeAfterAbandon(state_->external_resets);
+        }
+        auto events = core::ResetQueueDrain(state_->external_resets, cursor_seq);
+        ReleaseMutex(reset_mutex_);
+        return events;
     }
     LONG RawSeq() const {
         return state_ ? InterlockedCompareExchange(&state_->raw_seq, 0, 0) : 0;
@@ -452,6 +484,7 @@ public:
 
 private:
     HANDLE owner_ = nullptr;
+    HANDLE reset_mutex_ = nullptr;
     HANDLE mapping_ = nullptr;
     ControlBlock* state_ = nullptr;
     bool owns_mutex_ = false;
