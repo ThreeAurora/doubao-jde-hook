@@ -1118,19 +1118,81 @@ bool ExchangeCallBlock(unsigned char* block, const std::array<unsigned char, 8>&
                                         desired, expected) == expected;
 }
 
-void PrependEngine(const unsigned char* engine) {
+bool ProbeReadable(const void* pointer, std::size_t length) {
+    const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+    if (address < 0x10000u) {
+        return false;
+    }
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQuery(pointer, &info, sizeof(info)) != sizeof(info)) {
+        return false;
+    }
+    if (info.State != MEM_COMMIT) {
+        return false;
+    }
+    if ((info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
+        return false;
+    }
+    const auto base = reinterpret_cast<std::uintptr_t>(info.BaseAddress);
+    return address >= base && address + length <= base + info.RegionSize;
+}
+
+// Read-only probe of the engine's input state: raw bytes plus every pointer that
+// lands on printable text, so the field holding the current code can be located
+// by comparing a shuangpin run with a full-pinyin run.
+void ProbeState(const unsigned char* engine, std::size_t code_length) {
+    static unsigned char previous[0x2a0] = {};
+    static bool has_previous = false;
+    static unsigned int probes = 0;
+    if (!engine || probes >= 60 || !diag_enabled) {
+        return;
+    }
+    const unsigned char* base = engine + 0x100;
+    if (!ProbeReadable(base, sizeof(previous))) {
+        Diag("state unreadable %p", base);
+        return;
+    }
+    ++probes;
+    Diag("probe %u code=%zu first=%d engine=%p", probes, code_length, has_previous ? 0 : 1, engine);
+    for (std::size_t row = 0; row < sizeof(previous); row += 16) {
+        const unsigned char* p = base + row;
+        bool changed = !has_previous;
+        for (std::size_t index = 0; index < 16; ++index) {
+            if (p[index] != previous[row + index]) {
+                changed = true;
+            }
+        }
+        if (!changed) {
+            continue;
+        }
+        Diag("d %03zx %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x",
+             row, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
+             p[12], p[13], p[14], p[15]);
+    }
+    std::memcpy(previous, base, sizeof(previous));
+    has_previous = true;
+}
+
+void PrependEngine(const unsigned char* engine, const unsigned char* state) {
     if (in_prepend) {
         Diag("skip reentry");
         return;
     }
+    std::size_t code_length = 0;
     {
         // Recorded before any decision so a detour that runs but never inserts
         // is distinguishable from one that is never reached at all.
         ControlView counter;
         counter.AddServiceCall();
         counter.MarkCall();
+        code_length = counter.raw_keys().size();
     }
-    Diag("prepend engine=%p", engine);
+    Diag("prepend engine=%p state=%p code=%zu", engine, state, code_length);
+    // Only probe once a real syllable-length code is on the wire, so the twelve
+    // slots are not burned by stray single letters.
+    if (code_length >= 4) {
+        ProbeState(engine, code_length);
+    }
     PrependCodeTable(engine, const_cast<unsigned char*>(engine + layout.ranked_result));
 }
 
@@ -1171,7 +1233,9 @@ DWORD InstallNewCall(HMODULE hook_module, unsigned char* image) {
         byte(static_cast<unsigned char>(0x20 + index * 16));
     }
 #ifndef DOUBAO_NO_PREPEND
-    bytes({0x48, 0x89, 0xf9});
+      bytes({0x48, 0x89, 0xf9});
+    // Pass the second argument (the engine's input state) along as well.
+    bytes({0x48, 0x89, 0xf2});
     const auto destination = reinterpret_cast<std::intptr_t>(&PrependEngine);
     bytes({0x48, 0xb8});
     const auto* destination_bytes = reinterpret_cast<const unsigned char*>(&destination);
