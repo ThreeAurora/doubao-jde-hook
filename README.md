@@ -16,9 +16,9 @@
 
 ## 目录
 
-- `doubao-hook-next/src/` —— 全部源码（装载器、两层 hook、码表与配置）
+- `src/` —— 全部源码（装载器、两层 hook、码表与配置）
 - `analysis/build_guarded.ps1` —— 构建脚本（必须用 PowerShell 7 运行）
-- `doubao-hook-next/dist/x64-guarded/` —— 构建产物
+- 构建产物落在本地 `doubao-hook-next/dist/x64-guarded/`，不进仓库
 - `analysis/` —— 构建期的校验与分析工具
 - `release/` —— 历史分发包
 - 根目录其它 `*.md` —— 各阶段的交接记录与结论，保留原样作为过程档案
