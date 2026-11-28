@@ -1,5 +1,0 @@
-[43132] SetWindowsHookExW keyboard service_pid=0 session=0 win32=0
-[43132] LoadLibraryW service service_pid=48532 session=1 win32=0
-[43132] OpenProcess query service_pid=48532 session=1 win32=0
-[43132] service module present for this build service_pid=48532 session=1 win32=0
-[43132] DoubaoTableInitialize service_pid=48532 session=1 win32=0

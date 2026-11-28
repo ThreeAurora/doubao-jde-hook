@@ -12,3 +12,14 @@ doubao-hook-next/data/
 doubao-hook-next/tools/
 analysis/__pycache__/
 analysis/*.png
+
+# 历史档案、旧分发包与过程脚本：只留在本机，不进仓库
+scripts/
+release/
+外挂/
+backup/
+analysis/*
+!analysis/build_guarded.ps1
+*.md
+!README.md
+*.zip

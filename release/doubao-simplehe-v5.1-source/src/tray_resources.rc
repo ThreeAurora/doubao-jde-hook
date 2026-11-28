@@ -1,4 +1,0 @@
-1 ICON "src/app.ico"
-101 RCDATA "dist/x64-guarded/DoubaoTableHook.dll"
-102 RCDATA "dist/x64-guarded/code_table.txt"
-104 RCDATA "dist/x64-guarded/aux1.tsv"
