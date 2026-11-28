@@ -4,6 +4,7 @@
 #include "common/log.h"
 #include "core/alias_rule.h"
 #include "core/code_table.h"
+#include "core/raw_buffer.h"
 #include "core/scheme.h"
 #include "ipc/control_block.h"
 #include "loader/injector.h"
@@ -47,26 +48,20 @@ public:
     void HandleAsyncFlushLiteral();
 
 private:
-    struct RawWindowState {
-        HWND window = nullptr;
-        char keys[64]{};
-        std::size_t length = 0;
-        LONG sequence = 0;
-    };
-
     static LRESULT CALLBACK HookProc(int code, WPARAM wparam, LPARAM lparam);
     LRESULT ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRUCT* event);
 
-    RawWindowState* StateFor(HWND window);
-    void PublishRaw(RawWindowState& state);
+    void PublishRaw(bool bump_generation = false);
+    void ConsumePendingExternalReset();
     bool IsChineseInputActive(HWND window);
-    bool DoubaoVerifiedRaw(const RawWindowState& state);
-    bool TryScheduleDirectSimpleSelection(RawWindowState& state, WORD key);
-    void ScheduleFlushAsLiteral(RawWindowState& state);
+    bool DoubaoVerifiedRaw();
+    bool TryScheduleDirectSimpleSelection(WORD key);
+    void ScheduleFlushAsLiteral();
 
     core::Scheme scheme_;
     core::AliasEngine aliases_;
     core::CodeTable code_table_;
+    core::RawBufferManager raw_buffer_;
     std::filesystem::path table_path_;
     ipc::ControlOwner* control_ = nullptr;
     ServiceManager* service_ = nullptr;
@@ -75,8 +70,6 @@ private:
     HWND async_window_ = nullptr;
     HHOOK hook_ = nullptr;
 
-    RawWindowState raw_windows_[64]{};
-    std::size_t raw_window_count_ = 0;
     HWND raw_foreground_ = nullptr;
 
     WORD pending_selection_key_ = 0;

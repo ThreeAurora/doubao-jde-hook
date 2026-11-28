@@ -4,6 +4,7 @@
 #include "core/bridge_session.h"
 #include "core/code_table.h"
 #include "core/pipeline.h"
+#include "core/raw_buffer.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
 #include "target/patch_verify.h"
@@ -428,6 +429,75 @@ void TestBridgeSessionCalibration() {
     }
 }
 
+void TestRawBufferAndBridgeEndToEnd() {
+    const Scheme jde = DefaultJdeScheme();
+    AliasEngine alias(jde);
+
+    RawBufferManager raw_mgr;
+    BridgeSession session;
+    constexpr std::uint64_t kHwndA = 0x1001;
+    constexpr std::uint32_t kPidA = 4001;
+    constexpr std::uint64_t kHwndBg = 0x2002;
+    constexpr std::uint32_t kPidBg = 9999;
+
+    raw_mgr.SetForeground(kHwndA, kPidA);
+
+    // Type "uiui" into Window A
+    for (char ch : std::string("uiui")) {
+        raw_mgr.AppendLetter(ch);
+    }
+    EXPECT(raw_mgr.ActiveKeys() == "uiui");
+    const auto exp_uiui = ExpandForFullPinyin(raw_mgr.ActiveKeys(), alias, true, 4);
+    CommitBridgeSync(session, raw_mgr.Generation(), raw_mgr.ActiveKeys(), exp_uiui.letters);
+
+    // 1. Background process reset MUST NOT clear Window A's active raw buffer!
+    EXPECT(!raw_mgr.ConsumeExternalReset(ExternalResetEvent{1, kPidBg, kHwndBg}));
+    EXPECT(raw_mgr.ActiveKeys() == "uiui");
+
+    // 2. Mouse selection commits composition in Window A -> Client fires external reset
+    const std::uint64_t gen_before = raw_mgr.Generation();
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{2, kPidA, kHwndA}));
+    EXPECT(raw_mgr.ActiveKeys().empty());
+    EXPECT(raw_mgr.Generation() > gen_before);
+    ResetBridgeSession(session);
+
+    // Next key 'w' MUST start fresh ("w"), NEVER "uiuiw"!
+    raw_mgr.AppendLetter('w');
+    EXPECT(raw_mgr.ActiveKeys() == "w");
+    const auto exp_w = ExpandForFullPinyin(raw_mgr.ActiveKeys(), alias, true, 4);
+    const auto sync_w = PlanBridgeSync(session, raw_mgr.Generation(), "", exp_w.letters, false);
+    EXPECT(!sync_w.cancel_existing);
+    EXPECT(sync_w.letters_to_send == "w");
+    CommitBridgeSync(session, raw_mgr.Generation(), raw_mgr.ActiveKeys(), exp_w.letters);
+
+    // 3. Mouse commit then retype the EXACT SAME code "uiui" step-by-step
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{3, kPidA, kHwndA}));
+    EXPECT(raw_mgr.ActiveKeys().empty());
+    // Stale duplicate reset seq=3 must be ignored
+    EXPECT(!raw_mgr.ConsumeExternalReset(ExternalResetEvent{3, kPidA, kHwndA}));
+
+    const std::vector<std::string> expected_raws = {"u", "ui", "uiu", "uiui"};
+    const std::vector<std::string> expected_sends = {"sh", "i", "sh", "i"};
+    std::string simulated_doubao_comp;
+    const std::string keys = "uiui";
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        raw_mgr.AppendLetter(keys[i]);
+        EXPECT(raw_mgr.ActiveKeys() == expected_raws[i]);
+        const auto exp = ExpandForFullPinyin(raw_mgr.ActiveKeys(), alias, true, 4);
+        const auto d = PlanBridgeSync(session, raw_mgr.Generation(), simulated_doubao_comp,
+                                      exp.letters, false);
+        EXPECT(!d.cancel_existing);
+        EXPECT(d.letters_to_send == expected_sends[i]);
+        simulated_doubao_comp += d.letters_to_send;
+        CommitBridgeSync(session, raw_mgr.Generation(), raw_mgr.ActiveKeys(), exp.letters);
+    }
+    EXPECT(simulated_doubao_comp == "shishi");
+
+    // 4. Same-HWND input box switch (same HWND + same PID external reset) clears active raw
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{4, kPidA, kHwndA}));
+    EXPECT(raw_mgr.ActiveKeys().empty());
+}
+
 void TestPagingCallPatchVerification() {
     using namespace doubao_table::target;
 
@@ -503,6 +573,7 @@ int main() {
     TestPipelineRules();
     TestShuangpinAbbreviatedSentenceBridge();
     TestBridgeSessionCalibration();
+    TestRawBufferAndBridgeEndToEnd();
     TestPagingCallPatchVerification();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";

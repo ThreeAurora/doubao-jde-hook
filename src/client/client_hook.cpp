@@ -47,8 +47,12 @@ std::atomic<bool> g_client_installed{false};
 
 // Per-pipe calibrated bridge sessions; g_bridge_mutex serializes the entire
 // read-calibrate-replay-update sequence for thread safety.
+// tl_in_bridge_sync prevents same-thread re-entry into PublishCompositionState
+// while an internal RPC call (e.g. VK_ESCAPE cancel or letter replay) runs.
 std::mutex g_bridge_mutex;
 std::unordered_map<std::string, core::BridgeSession> g_sessions;
+thread_local bool tl_in_bridge_sync = false;
+std::atomic<bool> g_last_comp_active{false};
 std::once_flag g_scheme_once;
 core::Scheme g_scheme = core::DefaultJdeScheme();
 core::AliasEngine g_aliases;
@@ -178,18 +182,36 @@ int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* curso
         return real_len;
     }
     ipc::ControlView control;
-    if (control && (control.alias_enabled() || control.full_pinyin_bridge())) {
-        const std::string keys = control.raw_keys();
-        if (!keys.empty() && output && capacity > 0) {
-            const int length = static_cast<int>(
-                std::min<std::size_t>(keys.size(), static_cast<std::size_t>(capacity - 1)));
-            std::memcpy(output, keys.data(), static_cast<std::size_t>(length));
-            output[length] = '\0';
-            if (cursor) {
-                *cursor = length;
+    if (!control || !output || capacity <= 0) {
+        return real_len;
+    }
+
+    std::string display_raw;
+    if (control.full_pinyin_bridge()) {
+        // In bridge mode, extend per-pipe session isolation to display echo:
+        // only show the raw buffer bound to this pipe and current generation.
+        const auto current_gen = static_cast<std::uint64_t>(control.composition_generation());
+        if (!tl_in_bridge_sync) {
+            std::lock_guard<std::mutex> lock(g_bridge_mutex);
+            const auto it = g_sessions.find(PipeKey(pipe));
+            if (it != g_sessions.end() && it->second.active &&
+                it->second.generation == current_gen && !it->second.raw.empty()) {
+                display_raw = it->second.raw;
             }
-            return length;
         }
+    } else if (control.alias_enabled()) {
+        display_raw = control.raw_keys();
+    }
+
+    if (!display_raw.empty()) {
+        const int length = static_cast<int>(
+            std::min<std::size_t>(display_raw.size(), static_cast<std::size_t>(capacity - 1)));
+        std::memcpy(output, display_raw.data(), static_cast<std::size_t>(length));
+        output[length] = '\0';
+        if (cursor) {
+            *cursor = length;
+        }
+        return length;
     }
     return real_len;
 }
@@ -216,6 +238,12 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
                               char* commit, int commit_capacity, int* commit_length,
                               char* comp, int comp_capacity, int* comp_length, int* cursor) {
     std::lock_guard<std::mutex> lock(g_bridge_mutex);
+    struct SyncReentryGuard {
+        bool& flag;
+        explicit SyncReentryGuard(bool& f) : flag(f) { flag = true; }
+        ~SyncReentryGuard() { flag = false; }
+    } sync_guard(tl_in_bridge_sync);
+
     auto& session = g_sessions[PipeKey(pipe)];
 
     const std::string actual_comp = ReadRealComposition(pipe);
@@ -399,6 +427,11 @@ HMODULE SelfModule() {
 }
 
 void PublishCompositionState() {
+    if (tl_in_bridge_sync) {
+        // Do not re-enter g_bridge_mutex or emit spurious external resets while
+        // SyncFullPinyinComposition is performing an internal Esc/replay.
+        return;
+    }
     bool active = TsfCompositionActive();
     if (!active) {
         const HWND focus = GetFocus();
@@ -410,14 +443,24 @@ void PublishCompositionState() {
             }
         }
     }
+    const bool was_active = g_last_comp_active.exchange(active, std::memory_order_acq_rel);
     if (!active) {
-        // Composition ended externally (mouse click, focus loss, etc.):
-        // invalidate cached bridge sessions immediately.
         InvalidateAllSessions();
     }
     ipc::ControlView control;
     if (control) {
         control.SetCompositionActive(active);
+        // Only emit an external reset on a confirmed active -> inactive transition
+        // for the current foreground process (mouse selection, click-away cancel,
+        // or same-HWND TSF document switch).
+        if (was_active && !active) {
+            const DWORD self_pid = GetCurrentProcessId();
+            if (static_cast<DWORD>(control.foreground_pid()) == self_pid) {
+                const HWND fg = GetForegroundWindow();
+                control.RequestExternalReset(
+                    self_pid, static_cast<LONG64>(reinterpret_cast<std::uintptr_t>(fg)));
+            }
+        }
     }
 }
 

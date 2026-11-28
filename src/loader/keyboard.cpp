@@ -5,12 +5,17 @@
 
 #include <imm.h>
 
+#include <cstdint>
 #include <cstring>
 
 namespace doubao_table::loader {
 namespace {
 
 KeyboardProcessor* g_active_processor = nullptr;
+
+std::uint64_t HwndId(HWND window) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(window));
+}
 
 void SendVirtualKey(WORD key, bool up) {
     INPUT input{};
@@ -127,29 +132,39 @@ LRESULT CALLBACK KeyboardProcessor::HookProc(int code, WPARAM wparam, LPARAM lpa
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
-KeyboardProcessor::RawWindowState* KeyboardProcessor::StateFor(HWND window) {
-    for (std::size_t i = 0; i < raw_window_count_; ++i) {
-        if (raw_windows_[i].window == window) {
-            return &raw_windows_[i];
-        }
+void KeyboardProcessor::PublishRaw(bool bump_generation) {
+    if (!control_) {
+        return;
     }
-    if (raw_window_count_ >= ARRAYSIZE(raw_windows_)) {
-        raw_window_count_ = 0;
+    const std::string keys = raw_buffer_.ActiveKeys();
+    if (bump_generation || keys.empty()) {
+        control_->BumpCompositionGeneration();
     }
-    auto& state = raw_windows_[raw_window_count_++];
-    state.window = window;
-    state.length = 0;
-    state.keys[0] = '\0';
-    state.sequence = 0;
-    return &state;
+    const LONG seq = control_->PublishRawKeys(keys);
+    raw_buffer_.SetActiveSequence(seq);
 }
 
-void KeyboardProcessor::PublishRaw(RawWindowState& state) {
-    if (control_) {
-        if (state.length == 0) {
-            control_->BumpCompositionGeneration();
+void KeyboardProcessor::ConsumePendingExternalReset() {
+    if (!control_) {
+        return;
+    }
+    const LONG reset_seq = control_->ExternalResetSeq();
+    if (reset_seq <= raw_buffer_.ConsumedResetSeq()) {
+        return;
+    }
+    core::ExternalResetEvent ev;
+    ev.seq = reset_seq;
+    ev.pid = control_->ExternalResetPid();
+    ev.window_id = static_cast<std::uint64_t>(control_->ExternalResetHwnd());
+    if (raw_buffer_.ConsumeExternalReset(ev)) {
+        selection_pending_ = false;
+        alias_down_active_ = false;
+        alias_down_physical_ = 0;
+        alias_down_mapped_ = 0;
+        PublishRaw(true);
+        if (logger_) {
+            logger_->Log("keyboard", "consumed external reset seq=%ld pid=%u", ev.seq, ev.pid);
         }
-        state.sequence = control_->PublishRawKeys(std::string_view(state.keys, state.length));
     }
 }
 
@@ -166,8 +181,8 @@ bool KeyboardProcessor::IsChineseInputActive(HWND window) {
     return chinese;
 }
 
-bool KeyboardProcessor::DoubaoVerifiedRaw(const RawWindowState& state) {
-    if (!control_ || state.length == 0) {
+bool KeyboardProcessor::DoubaoVerifiedRaw() {
+    if (!control_ || raw_buffer_.ActiveLength() == 0) {
         return false;
     }
     const LONG seq = control_->CandidateReadySeq();
@@ -175,21 +190,22 @@ bool KeyboardProcessor::DoubaoVerifiedRaw(const RawWindowState& state) {
         candidate_seen_seq_ = seq;
         candidate_seen_tick_ = GetTickCount64();
     }
-    return candidate_seen_seq_ >= state.sequence &&
-           control_->CandidateReadyCode() == std::string_view(state.keys, state.length) &&
+    return candidate_seen_seq_ >= raw_buffer_.ActiveSequence() &&
+           control_->CandidateReadyCode() == raw_buffer_.ActiveKeys() &&
            (GetTickCount64() - candidate_seen_tick_ <= 1500);
 }
 
-bool KeyboardProcessor::TryScheduleDirectSimpleSelection(RawWindowState& state, WORD key) {
-    if (!scheme_.direct_short_code_select || !async_window_ || state.length == 0 ||
-        state.length > scheme_.short_code_max_len) {
+bool KeyboardProcessor::TryScheduleDirectSimpleSelection(WORD key) {
+    const std::size_t len = raw_buffer_.ActiveLength();
+    if (!scheme_.direct_short_code_select || !async_window_ || len == 0 ||
+        len > scheme_.short_code_max_len) {
         return false;
     }
     code_table_.ReloadIfChanged(table_path_);
     if (!code_table_.loaded()) {
         return false;
     }
-    const std::string code(state.keys, state.length);
+    const std::string code = raw_buffer_.ActiveKeys();
     const auto matches =
         code_table_.Matches(code, 3, aliases_, scheme_.alias_exclude_abbreviated);
     const std::size_t index = (key == VK_OEM_1) ? 1 : 2;
@@ -200,9 +216,8 @@ bool KeyboardProcessor::TryScheduleDirectSimpleSelection(RawWindowState& state, 
         std::lock_guard<std::mutex> lock(async_mutex_);
         pending_commit_text_ = matches[index];
     }
-    state.length = 0;
-    state.keys[0] = '\0';
-    PublishRaw(state);
+    raw_buffer_.ClearActive();
+    PublishRaw(true);
     suppress_selection_up_ = key;
     pending_selection_key_ = 0;
     PostMessageW(async_window_, kMsgDirectCommit, 0, 0);
@@ -212,11 +227,10 @@ bool KeyboardProcessor::TryScheduleDirectSimpleSelection(RawWindowState& state, 
     return true;
 }
 
-void KeyboardProcessor::ScheduleFlushAsLiteral(RawWindowState& state) {
-    const std::string text(state.keys, state.length);
-    state.length = 0;
-    state.keys[0] = '\0';
-    PublishRaw(state);
+void KeyboardProcessor::ScheduleFlushAsLiteral() {
+    const std::string text = raw_buffer_.ActiveKeys();
+    raw_buffer_.ClearActive();
+    PublishRaw(true);
     if (!text.empty() && async_window_) {
         {
             std::lock_guard<std::mutex> lock(async_mutex_);
@@ -303,14 +317,17 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
         alias_down_mapped_ = 0;
         DWORD fg_pid = 0;
         GetWindowThreadProcessId(foreground, &fg_pid);
+        raw_buffer_.SetForeground(HwndId(foreground), fg_pid);
         if (control_) {
             control_->SetForegroundPid(fg_pid);
-            control_->BumpCompositionGeneration();
         }
-        PublishRaw(*StateFor(foreground));
+        PublishRaw(true);
     }
 
-    auto& state = *StateFor(foreground);
+    // Consume any mouse-selection / click-away / same-HWND external composition
+    // end reported by the Client Hook BEFORE reading or appending raw keys.
+    ConsumePendingExternalReset();
+
     const bool down = (type == WM_KEYDOWN || type == WM_SYSKEYDOWN);
     const bool up = (type == WM_KEYUP || type == WM_SYSKEYUP);
 
@@ -334,7 +351,8 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
     const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
 
-    const bool state_matters = state.length != 0 || (letter && down && !modifier && !shift && !caps);
+    const bool state_matters =
+        raw_buffer_.ActiveLength() != 0 || (letter && down && !modifier && !shift && !caps);
     const bool chinese_input = state_matters ? IsChineseInputActive(foreground) : ime_cache_value_;
     const bool active_composition = control_ && control_->CompositionActive();
 
@@ -344,10 +362,8 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
         alias_down_mapped_ = 0;
         selection_pending_ = false;
         uppercase_suppressed_ = false;
-        if (state.length != 0) {
-            state.length = 0;
-            state.keys[0] = '\0';
-            PublishRaw(state);
+        if (raw_buffer_.ClearActive()) {
+            PublishRaw(true);
         }
         return CallNextHookEx(nullptr, code, type, reinterpret_cast<LPARAM>(event));
     }
@@ -370,19 +386,16 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
         event->vkCode == VK_SHIFT || event->vkCode == VK_LSHIFT || event->vkCode == VK_RSHIFT;
     if (down && event->vkCode == VK_CAPITAL) {
         uppercase_suppressed_ = true;
-        if (state.length != 0) {
-            state.length = 0;
-            state.keys[0] = '\0';
-            PublishRaw(state);
+        if (raw_buffer_.ClearActive()) {
+            PublishRaw(true);
         }
     }
-    if (down && shift_key && state.length != 0) {
+    if (down && shift_key && raw_buffer_.ActiveLength() != 0) {
         if (active_composition) {
-            ScheduleFlushAsLiteral(state);
+            ScheduleFlushAsLiteral();
         } else {
-            state.length = 0;
-            state.keys[0] = '\0';
-            PublishRaw(state);
+            raw_buffer_.ClearActive();
+            PublishRaw(true);
         }
     }
 
@@ -405,15 +418,16 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
     }
 
     // Short-code ;/' direct selection.
-    if (scheme_.enable_semicolon_apostrophe && down && state.length != 0 && !modifier && !shift &&
-        (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7) &&
-        TryScheduleDirectSimpleSelection(state, static_cast<WORD>(event->vkCode))) {
+    if (scheme_.enable_semicolon_apostrophe && down && raw_buffer_.ActiveLength() != 0 &&
+        !modifier && !shift && (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7) &&
+        TryScheduleDirectSimpleSelection(static_cast<WORD>(event->vkCode))) {
         return 1;
     }
 
     const bool native_selection = service_ && service_->NativeSelectionSupported();
-    if (scheme_.enable_semicolon_apostrophe && native_selection && down && state.length != 0 &&
-        !modifier && !shift && (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7)) {
+    if (scheme_.enable_semicolon_apostrophe && native_selection && down &&
+        raw_buffer_.ActiveLength() != 0 && !modifier && !shift &&
+        (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7)) {
         selection_pending_ = true;
     }
 
@@ -431,7 +445,7 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
 
     // Tab page-down while composing -> async '='.
     if (scheme_.tab_page_down && down && event->vkCode == VK_TAB && !modifier && !shift &&
-        state.length != 0) {
+        raw_buffer_.ActiveLength() != 0) {
         pending_page_key_ = VK_OEM_PLUS;
         suppress_page_up_ = VK_TAB;
         if (async_window_ && PostMessageW(async_window_, kMsgPageKey, 0, 0)) {
@@ -442,49 +456,49 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
     }
 
     // Legacy v1.0.0.23 ;/' -> '2'/'3' selection intercept.
-    if (scheme_.enable_semicolon_apostrophe && !native_selection && down && state.length != 0 &&
-        !modifier && !shift && (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7)) {
+    if (scheme_.enable_semicolon_apostrophe && !native_selection && down &&
+        raw_buffer_.ActiveLength() != 0 && !modifier && !shift &&
+        (event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7)) {
         if (suppress_selection_up_ == event->vkCode) {
             return 1;
         }
         pending_selection_key_ = (event->vkCode == VK_OEM_1) ? '2' : '3';
         suppress_selection_up_ = static_cast<WORD>(event->vkCode);
-        state.length = 0;
-        state.keys[0] = '\0';
-        PublishRaw(state);
+        raw_buffer_.ClearActive();
+        PublishRaw(true);
         selection_pending_ = true;
         return 1;
     }
 
     bool changed = false;
+    bool bump_gen = false;
     const bool commit_down = down && (event->vkCode == VK_SPACE || event->vkCode == VK_RETURN ||
                                       (event->vkCode >= '1' && event->vkCode <= '9'));
-    if (commit_down && state.length != 0) {
-        state.length = 0;
-        state.keys[0] = '\0';
+    if (commit_down && raw_buffer_.ActiveLength() != 0) {
+        raw_buffer_.ClearActive();
         changed = true;
+        bump_gen = true;
         selection_pending_ = false;
         uppercase_suppressed_ = false;
     } else if (down && letter && !modifier && (shift || caps)) {
         uppercase_suppressed_ = true;
-        if (state.length != 0) {
-            state.length = 0;
-            state.keys[0] = '\0';
+        if (raw_buffer_.ClearActive()) {
             changed = true;
+            bump_gen = true;
         }
     } else if (down && letter && !modifier && !uppercase_suppressed_) {
         if (selection_pending_) {
             selection_pending_ = false;
-            state.length = 0;
-            state.keys[0] = '\0';
+            raw_buffer_.ClearActive();
+            bump_gen = true;
         }
 
         // Bounded short poll (max 25ms) for 4-code native candidate cache before 5th aux key.
-        if (scheme_.aux_enabled && state.length == scheme_.aux_base_len && control_) {
-            const std::string base_code(state.keys, state.length);
+        if (scheme_.aux_enabled && raw_buffer_.ActiveLength() == scheme_.aux_base_len && control_) {
+            const std::string base_code = raw_buffer_.ActiveKeys();
             const std::string cache_code = aliases_.MapFullCode(base_code);
             for (int attempt = 0; attempt < 5; ++attempt) {
-                if (control_->CacheReadySeq() >= state.sequence &&
+                if (control_->CacheReadySeq() >= raw_buffer_.ActiveSequence() &&
                     control_->CacheCode() == cache_code) {
                     break;
                 }
@@ -492,24 +506,24 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
             }
         }
 
-        if (state.length < 63) {
+        if (raw_buffer_.ActiveLength() < core::RawBufferManager::kMaxKeys) {
             const char input = static_cast<char>(event->vkCode - 'A' + 'a');
             char mapped = input;
 
-            // Remap alias keystrokes only in Doubao Shuangpin mode.
-            // In Full-Pinyin Bridge mode, ClientHook translates raw keys directly.
+            // Remap alias keystrokes synchronously only in Doubao Shuangpin mode
+            // to preserve physical key ordering.
             const bool bridge_active = control_ && control_->FullPinyinBridge();
-            const std::size_t next_length = state.length + 1;
+            const std::size_t current_len = raw_buffer_.ActiveLength();
+            const std::size_t next_length = current_len + 1;
             if (!bridge_active && scheme_.alias_remap_input_keys && !aliases_.empty() &&
-                next_length <= aliases_.max_len() && (next_length % 2) == 0 && state.length != 0) {
-                const char candidate = aliases_.MapPairSecond(state.keys[state.length - 1], input);
-                if (candidate != input && (active_composition || DoubaoVerifiedRaw(state))) {
+                next_length <= aliases_.max_len() && (next_length % 2) == 0 && current_len != 0) {
+                const char candidate = aliases_.MapPairSecond(raw_buffer_.ActiveBack(), input);
+                if (candidate != input && (active_composition || DoubaoVerifiedRaw())) {
                     mapped = candidate;
                 }
             }
 
-            state.keys[state.length++] = input;
-            state.keys[state.length] = '\0';
+            raw_buffer_.AppendLetter(input);
             changed = true;
 
             if (mapped != input) {
@@ -519,24 +533,21 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
                 injecting_key_ = true;
                 SendVirtualKey(alias_down_mapped_, false);
                 injecting_key_ = false;
-                PublishRaw(state);
+                PublishRaw(bump_gen);
                 return 1;
             }
         }
-    } else if (down && event->vkCode == VK_BACK && state.length != 0) {
-        --state.length;
-        state.keys[state.length] = '\0';
+    } else if (down && event->vkCode == VK_BACK && raw_buffer_.Backspace()) {
         changed = true;
         uppercase_suppressed_ = false;
     } else if (down && event->vkCode == VK_ESCAPE) {
         uppercase_suppressed_ = false;
         selection_pending_ = false;
-        if (state.length != 0) {
-            state.length = 0;
-            state.keys[0] = '\0';
+        if (raw_buffer_.ClearActive()) {
             changed = true;
+            bump_gen = true;
         }
-    } else if (up && !letter && event->vkCode != VK_BACK && state.length != 0) {
+    } else if (up && !letter && event->vkCode != VK_BACK && raw_buffer_.ActiveLength() != 0) {
         const bool navigation =
             event->vkCode == VK_TAB || event->vkCode == VK_CAPITAL ||
             event->vkCode == VK_NUMLOCK || event->vkCode == VK_SCROLL ||
@@ -555,14 +566,14 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
             (event->vkCode >= '1' && event->vkCode <= '9') ||
             event->vkCode == VK_OEM_1 || event->vkCode == VK_OEM_7;
         if (!navigation && !bare_modifier && !commit_key) {
-            state.length = 0;
-            state.keys[0] = '\0';
+            raw_buffer_.ClearActive();
             changed = true;
+            bump_gen = true;
         }
     }
 
     if (changed) {
-        PublishRaw(state);
+        PublishRaw(bump_gen);
     }
     return CallNextHookEx(nullptr, code, type, reinterpret_cast<LPARAM>(event));
 }

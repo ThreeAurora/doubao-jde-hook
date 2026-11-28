@@ -19,6 +19,7 @@ CORE_SRCS=(
     src/core/pipeline.cpp
     src/core/shuangpin.cpp
     src/core/bridge_session.cpp
+    src/core/raw_buffer.cpp
 )
 
 DLL_SRCS=(
@@ -36,6 +37,7 @@ LOADER_SRCS=(
     src/core/scheme.cpp
     src/core/alias_rule.cpp
     src/core/code_table.cpp
+    src/core/raw_buffer.cpp
     src/target/doubao_profile.cpp
     src/loader/settings.cpp
     src/loader/payload.cpp

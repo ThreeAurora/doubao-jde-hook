@@ -34,6 +34,7 @@ $loaderSources = @(
     'core/scheme.cpp',
     'core/alias_rule.cpp',
     'core/code_table.cpp',
+    'core/raw_buffer.cpp',
     'target/doubao_profile.cpp',
     'loader/settings.cpp',
     'loader/payload.cpp',
