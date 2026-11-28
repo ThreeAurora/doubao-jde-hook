@@ -148,28 +148,30 @@ void KeyboardProcessor::ConsumePendingExternalReset() {
     if (!control_) {
         return;
     }
-    const LONG reset_seq = control_->ExternalResetSeq();
-    if (reset_seq <= raw_buffer_.ConsumedResetSeq()) {
+    const auto events = control_->DrainExternalResets(reset_ring_cursor_);
+    if (events.empty()) {
         return;
     }
-    core::ExternalResetEvent ev;
-    ev.seq = reset_seq;
-    ev.pid = control_->ExternalResetPid();
-    ev.window_id = static_cast<std::uint64_t>(control_->ExternalResetHwnd());
-    const core::ResetOutcome outcome = raw_buffer_.ConsumeExternalReset(ev);
-    if (outcome == core::ResetOutcome::ClearedActive) {
+    bool cleared_active = false;
+    for (const auto& ev : events) {
+        const core::ResetOutcome outcome = raw_buffer_.ConsumeExternalReset(ev);
+        if (outcome == core::ResetOutcome::ClearedActive) {
+            cleared_active = true;
+            if (logger_) {
+                logger_->Log("keyboard", "cleared active via external reset seq=%d pid=%u", ev.seq,
+                             ev.pid);
+            }
+        } else if (logger_ && outcome != core::ResetOutcome::IgnoredDuplicate) {
+            logger_->Log("keyboard", "handled non-active external reset outcome=%d seq=%d pid=%u",
+                         static_cast<int>(outcome), ev.seq, ev.pid);
+        }
+    }
+    if (cleared_active) {
         selection_pending_ = false;
         alias_down_active_ = false;
         alias_down_physical_ = 0;
         alias_down_mapped_ = 0;
         PublishRaw(true);
-        if (logger_) {
-            logger_->Log("keyboard", "cleared active via external reset seq=%ld pid=%u", ev.seq,
-                         ev.pid);
-        }
-    } else if (logger_ && outcome != core::ResetOutcome::IgnoredDuplicate) {
-        logger_->Log("keyboard", "handled non-active external reset outcome=%d seq=%ld pid=%u",
-                     static_cast<int>(outcome), ev.seq, ev.pid);
     }
 }
 

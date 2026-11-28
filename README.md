@@ -95,8 +95,9 @@ doubao-jde-hook/
 │   │   ├── shuangpin.*          # 小鹤/简单鹤双拼解码与全拼简句分流
 │   │   ├── bridge_session.*     # 桥接组合校准状态机
 │   │   ├── raw_buffer.*         # 窗口码流缓冲与外部组合重置状态机
+│   │   ├── reset_ring.h         # 无锁 MPSC 多客户端外部重置事件环
 │   │   └── pipeline.*           # 候选翻译与过滤管线
-│   ├── ipc/control_block.h      # 共享内存控制块（v5，含 SeqlockText、外部重置与已验证 Profile 回传）
+│   ├── ipc/control_block.h      # 共享内存控制块（v6，含 SeqlockText、MPSC 重置环与已验证 Profile 快照）
 │   ├── target/                  # 豆包版本 Profile 表、补丁校验与 x64 Trampoline 重定位
 │   ├── service/                 # ImeService.exe 服务端 Hook
 │   ├── client/                  # 前台进程 DLL（TSF 组码探测、GetComp 回显、全拼桥接）

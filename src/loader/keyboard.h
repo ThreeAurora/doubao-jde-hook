@@ -71,6 +71,7 @@ private:
     HHOOK hook_ = nullptr;
 
     HWND raw_foreground_ = nullptr;
+    std::int32_t reset_ring_cursor_ = 0;
 
     WORD pending_selection_key_ = 0;
     WORD suppress_selection_up_ = 0;

@@ -5,6 +5,7 @@
 #include "core/code_table.h"
 #include "core/pipeline.h"
 #include "core/raw_buffer.h"
+#include "core/reset_ring.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
 #include "target/patch_verify.h"
@@ -561,6 +562,81 @@ void TestRawBufferAndBridgeEndToEnd() {
     EXPECT(raw_mgr.ActiveKeys().empty());
 }
 
+void TestMultiClientResetRing() {
+    ResetRingBuffer ring;
+    ring.Reset();
+    RawBufferManager raw_mgr;
+
+    constexpr std::uint32_t kPidA = 1001;
+    constexpr std::uint64_t kHwndA = 0xA001;
+    constexpr std::uint32_t kPidB = 2002;
+    constexpr std::uint64_t kHwndB = 0xB002;
+    constexpr std::uint32_t kPidC = 3003;
+    constexpr std::uint64_t kHwndC = 0xC003;
+
+    // Seed A with "oldA", B with "oldB", and leave C active with "keep"
+    raw_mgr.SetForeground(kHwndA, kPidA);
+    for (char ch : std::string("olda")) {
+        raw_mgr.AppendLetter(ch);
+    }
+    raw_mgr.SetForeground(kHwndB, kPidB);
+    for (char ch : std::string("oldb")) {
+        raw_mgr.AppendLetter(ch);
+    }
+    raw_mgr.SetForeground(kHwndC, kPidC);
+    for (char ch : std::string("keep")) {
+        raw_mgr.AppendLetter(ch);
+    }
+
+    // 1. Two Clients (A then B) emit resets back-to-back BEFORE Loader drains!
+    EXPECT(ring.Push(kPidA, kHwndA) == 1);
+    EXPECT(ring.Push(kPidB, kHwndB) == 2);
+
+    std::int32_t cursor = 0;
+    const auto drained = ring.Drain(cursor);
+    EXPECT(drained.size() == 2);
+    EXPECT(cursor == 2);
+    EXPECT(drained[0].seq == 1 && drained[0].pid == kPidA && drained[0].window_id == kHwndA);
+    EXPECT(drained[1].seq == 2 && drained[1].pid == kPidB && drained[1].window_id == kHwndB);
+
+    for (const auto& ev : drained) {
+        EXPECT(raw_mgr.ConsumeExternalReset(ev) == ResetOutcome::ClearedBackground);
+    }
+    // Active window C MUST be untouched, while BOTH A and B MUST be cleared!
+    EXPECT(raw_mgr.ActiveKeys() == "keep");
+    raw_mgr.SetForeground(kHwndA, kPidA);
+    EXPECT(raw_mgr.ActiveKeys().empty());
+    raw_mgr.SetForeground(kHwndB, kPidB);
+    EXPECT(raw_mgr.ActiveKeys().empty());
+
+    // 2. Out-of-order multi-producer commit: ticket 4 commits before ticket 3 finishes!
+    const std::int32_t t3 = ring.ReserveTicket();
+    const std::int32_t t4 = ring.ReserveTicket();
+    EXPECT(t3 == 3 && t4 == 4);
+    ring.CommitTicket(t4, kPidB, kHwndB);
+    // Drain pauses at uncommitted ticket 3 so ticket 3 is not skipped
+    const auto partial = ring.Drain(cursor);
+    EXPECT(partial.empty());
+    EXPECT(cursor == 2);
+    // Once ticket 3 commits, next drain receives BOTH 3 and 4 in order
+    ring.CommitTicket(t3, kPidA, kHwndA);
+    const auto ordered = ring.Drain(cursor);
+    EXPECT(ordered.size() == 2);
+    EXPECT(ordered[0].seq == 3 && ordered[0].pid == kPidA);
+    EXPECT(ordered[1].seq == 4 && ordered[1].pid == kPidB);
+    EXPECT(cursor == 4);
+
+    // 3. Wraparound burst (> kCapacity pushes) drains the latest kCapacity events cleanly
+    for (std::uint32_t i = 0; i < 40; ++i) {
+        ring.Push(5000 + i, 0xF000 + i);
+    }
+    const auto burst = ring.Drain(cursor);
+    EXPECT(burst.size() == ResetRingBuffer::kCapacity);
+    EXPECT(burst.front().seq == 13);
+    EXPECT(burst.back().seq == 44);
+    EXPECT(cursor == 44);
+}
+
 void TestPagingCallPatchVerification() {
     using namespace doubao_table::target;
 
@@ -684,6 +760,7 @@ int main() {
     TestShuangpinAbbreviatedSentenceBridge();
     TestBridgeSessionCalibration();
     TestRawBufferAndBridgeEndToEnd();
+    TestMultiClientResetRing();
     TestPagingCallPatchVerification();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";

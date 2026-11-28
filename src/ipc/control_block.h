@@ -1,21 +1,24 @@
 #pragma once
 
 #ifdef _WIN32
+#include "core/reset_ring.h"
 #include "target/patch_verify.h"
 
 #include <windows.h>
 
 #include <cstddef>
 #include <cstring>
+#include <new>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace doubao_table::ipc {
 
 inline constexpr wchar_t kLoaderMutex[] = L"Local\\DoubaoTableHook.Loader";
 inline constexpr wchar_t kTrayMutex[] = L"Local\\DoubaoTableHook.Tray";
 inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control";
-inline constexpr LONG kProtocolVersion = 5;
+inline constexpr LONG kProtocolVersion = 6;
 
 // Tear-free cross-process fixed-size string slot protected by a seqlock.
 template <std::size_t Capacity>
@@ -147,13 +150,11 @@ struct ControlBlock {
     volatile LONG candidate_ready_seq;
     SeqlockText<64> candidate_ready_code;
 
-    // Foreground context (foreground_pid by loader; composition_active & external
-    // reset requests by client TSF hook when composition ends via mouse/focus).
+    // Foreground context (foreground_pid by loader; composition_active & multi-client
+    // MPSC external reset ring written by client TSF hooks).
     volatile LONG foreground_pid;
     volatile LONG composition_active;
-    volatile LONG external_reset_seq;
-    volatile LONG external_reset_pid;
-    volatile LONG64 external_reset_hwnd;
+    core::ResetRingBuffer external_resets;
 
     // Service health & diagnostics telemetry (written by service, read by loader).
     volatile LONG service_hook_result;
@@ -253,10 +254,8 @@ public:
         if (!state_) {
             return;
         }
-        InterlockedExchange(&state_->external_reset_pid, static_cast<LONG>(pid));
-        InterlockedExchange64(&state_->external_reset_hwnd, hwnd_value);
-        MemoryBarrier();
-        InterlockedIncrement(&state_->external_reset_seq);
+        state_->external_resets.Push(static_cast<std::uint32_t>(pid),
+                                     static_cast<std::uint64_t>(hwnd_value));
     }
     void SetCacheReady(std::string_view code, LONG sequence) {
         if (!state_) {
@@ -327,7 +326,8 @@ public:
             error_out = GetLastError();
             return false;
         }
-        std::memset(state_, 0, sizeof(ControlBlock));
+        new (state_) ControlBlock{};
+        state_->external_resets.Reset();
         InterlockedExchange(&state_->protocol_version, kProtocolVersion);
         InterlockedExchange(&state_->insert_enabled, 1);
         InterlockedExchange(&state_->alias_enabled, 1);
@@ -412,16 +412,11 @@ public:
     bool CompositionActive() const {
         return state_ && InterlockedCompareExchange(&state_->composition_active, 0, 0) != 0;
     }
-    LONG ExternalResetSeq() const {
-        return state_ ? InterlockedCompareExchange(&state_->external_reset_seq, 0, 0) : 0;
-    }
-    DWORD ExternalResetPid() const {
-        return state_ ? static_cast<DWORD>(
-                            InterlockedCompareExchange(&state_->external_reset_pid, 0, 0))
-                      : 0;
-    }
-    LONG64 ExternalResetHwnd() const {
-        return state_ ? InterlockedCompareExchange64(&state_->external_reset_hwnd, 0, 0) : 0;
+    std::vector<core::ExternalResetEvent> DrainExternalResets(std::int32_t& cursor_seq) const {
+        if (!state_) {
+            return {};
+        }
+        return state_->external_resets.Drain(cursor_seq);
     }
     LONG RawSeq() const {
         return state_ ? InterlockedCompareExchange(&state_->raw_seq, 0, 0) : 0;
