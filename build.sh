@@ -51,7 +51,7 @@ mkdir -p "$OUT_DIR"
 
 echo "==> Running host core unit tests"
 TEST_BIN="$OUT_DIR/core_tests"
-"$ZIG_BIN" c++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc \
+"$ZIG_BIN" c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -Isrc \
     "${CORE_SRCS[@]}" tests/core_tests.cpp -o "$TEST_BIN"
 "$TEST_BIN"
 rm -f "$TEST_BIN"

@@ -5,15 +5,18 @@
 #include "core/code_table.h"
 #include "core/pipeline.h"
 #include "core/raw_buffer.h"
-#include "core/reset_ring.h"
+#include "core/reset_queue.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
 #include "target/patch_verify.h"
 
+#include <atomic>
 #include <cassert>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -562,9 +565,9 @@ void TestRawBufferAndBridgeEndToEnd() {
     EXPECT(raw_mgr.ActiveKeys().empty());
 }
 
-void TestMultiClientResetRing() {
-    ResetRingBuffer ring;
-    ring.Reset();
+void TestMultiClientResetQueue() {
+    ResetQueueData queue{};
+    ResetQueueInit(queue);
     RawBufferManager raw_mgr;
 
     constexpr std::uint32_t kPidA = 1001;
@@ -574,7 +577,7 @@ void TestMultiClientResetRing() {
     constexpr std::uint32_t kPidC = 3003;
     constexpr std::uint64_t kHwndC = 0xC003;
 
-    // Seed A with "oldA", B with "oldB", and leave C active with "keep"
+    // Seed A with "olda", B with "oldb", and leave C active with "keep"
     raw_mgr.SetForeground(kHwndA, kPidA);
     for (char ch : std::string("olda")) {
         raw_mgr.AppendLetter(ch);
@@ -588,53 +591,169 @@ void TestMultiClientResetRing() {
         raw_mgr.AppendLetter(ch);
     }
 
-    // 1. Two Clients (A then B) emit resets back-to-back BEFORE Loader drains!
-    EXPECT(ring.Push(kPidA, kHwndA) == 1);
-    EXPECT(ring.Push(kPidB, kHwndB) == 2);
+    // 1. Two Clients (A then B) push before Loader drains -> BOTH preserved, C untouched
+    EXPECT(ResetQueuePush(queue, kPidA, kHwndA) == 1);
+    EXPECT(ResetQueuePush(queue, kPidB, kHwndB) == 2);
 
     std::int32_t cursor = 0;
-    const auto drained = ring.Drain(cursor);
+    const auto drained = ResetQueueDrain(queue, cursor);
     EXPECT(drained.size() == 2);
     EXPECT(cursor == 2);
     EXPECT(drained[0].seq == 1 && drained[0].pid == kPidA && drained[0].window_id == kHwndA);
     EXPECT(drained[1].seq == 2 && drained[1].pid == kPidB && drained[1].window_id == kHwndB);
+    EXPECT(queue.count == 0);
 
     for (const auto& ev : drained) {
         EXPECT(raw_mgr.ConsumeExternalReset(ev) == ResetOutcome::ClearedBackground);
     }
-    // Active window C MUST be untouched, while BOTH A and B MUST be cleared!
     EXPECT(raw_mgr.ActiveKeys() == "keep");
     raw_mgr.SetForeground(kHwndA, kPidA);
     EXPECT(raw_mgr.ActiveKeys().empty());
     raw_mgr.SetForeground(kHwndB, kPidB);
     EXPECT(raw_mgr.ActiveKeys().empty());
 
-    // 2. Out-of-order multi-producer commit: ticket 4 commits before ticket 3 finishes!
-    const std::int32_t t3 = ring.ReserveTicket();
-    const std::int32_t t4 = ring.ReserveTicket();
-    EXPECT(t3 == 3 && t4 == 4);
-    ring.CommitTicket(t4, kPidB, kHwndB);
-    // Drain pauses at uncommitted ticket 3 so ticket 3 is not skipped
-    const auto partial = ring.Drain(cursor);
-    EXPECT(partial.empty());
-    EXPECT(cursor == 2);
-    // Once ticket 3 commits, next drain receives BOTH 3 and 4 in order
-    ring.CommitTicket(t3, kPidA, kHwndA);
-    const auto ordered = ring.Drain(cursor);
-    EXPECT(ordered.size() == 2);
-    EXPECT(ordered[0].seq == 3 && ordered[0].pid == kPidA);
-    EXPECT(ordered[1].seq == 4 && ordered[1].pid == kPidB);
-    EXPECT(cursor == 4);
-
-    // 3. Wraparound burst (> kCapacity pushes) drains the latest kCapacity events cleanly
-    for (std::uint32_t i = 0; i < 40; ++i) {
-        ring.Push(5000 + i, 0xF000 + i);
+    // 2. Repeated target coalescing: 50 resets for A + 1 reset for B -> 2 coalesced entries,
+    //    B is NOT evicted by noisy A, and drained seqs remain strictly monotonic!
+    EXPECT(ResetQueuePush(queue, kPidB, kHwndB) == 3);
+    for (int i = 0; i < 50; ++i) {
+        ResetQueuePush(queue, kPidA, kHwndA);
     }
-    const auto burst = ring.Drain(cursor);
-    EXPECT(burst.size() == ResetRingBuffer::kCapacity);
-    EXPECT(burst.front().seq == 13);
-    EXPECT(burst.back().seq == 44);
-    EXPECT(cursor == 44);
+    EXPECT(queue.count == 2);
+    const auto coalesced = ResetQueueDrain(queue, cursor);
+    EXPECT(coalesced.size() == 2);
+    EXPECT(coalesced[0].pid == kPidB && coalesced[0].seq == 3);
+    EXPECT(coalesced[1].pid == kPidA && coalesced[1].seq == 53);
+    EXPECT(cursor == 53);
+
+    // 3. Consecutive empty drain does not mis-advance cursor
+    const auto empty_drain = ResetQueueDrain(queue, cursor);
+    EXPECT(empty_drain.empty());
+    EXPECT(cursor == 53);
+
+    // 4. Explicit FIFO overflow policy: pushing 80 distinct targets into 64-slot queue
+    //    retains the exact latest 64 distinct targets with intact (pid, hwnd) pairs
+    for (std::uint32_t i = 0; i < 80; ++i) {
+        const std::uint32_t pid = 5000 + i;
+        const std::uint64_t hwnd = (static_cast<std::uint64_t>(pid) << 16) | 0x1234u;
+        ResetQueuePush(queue, pid, hwnd);
+    }
+    EXPECT(queue.count == ResetQueueData::kCapacity);
+    const auto burst = ResetQueueDrain(queue, cursor);
+    EXPECT(burst.size() == ResetQueueData::kCapacity);
+    EXPECT(burst.front().pid == 5000 + 16);
+    EXPECT(burst.back().pid == 5000 + 79);
+    for (std::size_t i = 0; i < burst.size(); ++i) {
+        const std::uint64_t expected_hwnd =
+            (static_cast<std::uint64_t>(burst[i].pid) << 16) | 0x1234u;
+        EXPECT(burst[i].window_id == expected_hwnd);
+        if (i > 0) {
+            EXPECT(burst[i].seq > burst[i - 1].seq);
+        }
+    }
+
+    // 5. Abandoned mutex recovery: corrupt head/count & inject invalid entries -> sanitize recovers
+    {
+        ResetQueueData broken{};
+        ResetQueueInit(broken);
+        broken.next_seq = 10;
+        broken.head = 0;
+        broken.count = 999;  // corrupted count > kCapacity
+        broken.entries[0] = ResetQueueEntry{11, kPidA, kHwndA};
+        broken.entries[1] = ResetQueueEntry{0, 0, 0};  // incomplete write before crash
+        broken.entries[2] = ResetQueueEntry{12, kPidB, kHwndB};
+        ResetQueueSanitizeAfterAbandon(broken);
+        EXPECT(broken.head == 0);
+        EXPECT(broken.count == 2);
+        EXPECT(broken.next_seq == 12);
+        std::int32_t rec_cursor = 0;
+        const auto recovered = ResetQueueDrain(broken, rec_cursor);
+        EXPECT(recovered.size() == 2);
+        EXPECT(recovered[0].pid == kPidA && recovered[1].pid == kPidB);
+        // Queue continues accepting new events normally after abandon recovery
+        EXPECT(ResetQueuePush(broken, kPidC, kHwndC) == 13);
+        const auto post_rec = ResetQueueDrain(broken, rec_cursor);
+        EXPECT(post_rec.size() == 1 && post_rec[0].pid == kPidC);
+
+        // Out-of-range head recovery
+        broken.head = 999;
+        broken.count = 5;
+        ResetQueueSanitizeAfterAbandon(broken);
+        EXPECT(broken.head == 0 && broken.count == 0);
+    }
+
+    // 6. True multi-threaded producer/consumer stress test:
+    //    4 producer threads push 2000 events each while 1 consumer drains concurrently.
+    //    Verify ZERO mixed/torn (pid, hwnd) payloads and strictly monotonic seqs.
+    {
+        ResetQueueData mt_queue{};
+        ResetQueueInit(mt_queue);
+        std::mutex mt_mutex;
+        std::atomic<bool> producers_done{false};
+        std::atomic<std::size_t> total_drained{0};
+        std::atomic<bool> integrity_ok{true};
+
+        constexpr int kProducers = 4;
+        constexpr int kEventsPerProducer = 2000;
+
+        std::thread consumer([&] {
+            std::int32_t c_cursor = 0;
+            std::int32_t last_seq = 0;
+            for (;;) {
+                std::vector<ExternalResetEvent> batch;
+                {
+                    std::lock_guard<std::mutex> lock(mt_mutex);
+                    batch = ResetQueueDrain(mt_queue, c_cursor);
+                }
+                for (const auto& ev : batch) {
+                    const std::uint64_t expected_hwnd =
+                        (static_cast<std::uint64_t>(ev.pid) << 16) ^ 0x5A5Au;
+                    if (ev.window_id != expected_hwnd || ev.seq <= last_seq) {
+                        integrity_ok.store(false, std::memory_order_relaxed);
+                    }
+                    last_seq = ev.seq;
+                }
+                total_drained.fetch_add(batch.size(), std::memory_order_relaxed);
+                if (producers_done.load(std::memory_order_acquire) && batch.empty()) {
+                    // One final drain after producers_done to catch tail events.
+                    std::lock_guard<std::mutex> lock(mt_mutex);
+                    batch = ResetQueueDrain(mt_queue, c_cursor);
+                    for (const auto& ev : batch) {
+                        const std::uint64_t expected_hwnd =
+                            (static_cast<std::uint64_t>(ev.pid) << 16) ^ 0x5A5Au;
+                        if (ev.window_id != expected_hwnd || ev.seq <= last_seq) {
+                            integrity_ok.store(false, std::memory_order_relaxed);
+                        }
+                        last_seq = ev.seq;
+                    }
+                    total_drained.fetch_add(batch.size(), std::memory_order_relaxed);
+                    break;
+                }
+            }
+        });
+
+        std::vector<std::thread> producers;
+        for (int p = 0; p < kProducers; ++p) {
+            producers.emplace_back([&, p] {
+                for (int i = 0; i < kEventsPerProducer; ++i) {
+                    const std::uint32_t pid =
+                        static_cast<std::uint32_t>(10000 + p * 1000 + (i % 16));
+                    const std::uint64_t hwnd =
+                        (static_cast<std::uint64_t>(pid) << 16) ^ 0x5A5Au;
+                    std::lock_guard<std::mutex> lock(mt_mutex);
+                    ResetQueuePush(mt_queue, pid, hwnd);
+                }
+            });
+        }
+        for (auto& t : producers) {
+            t.join();
+        }
+        producers_done.store(true, std::memory_order_release);
+        consumer.join();
+
+        EXPECT(integrity_ok.load());
+        EXPECT(total_drained.load() > 0);
+        EXPECT(mt_queue.next_seq == kProducers * kEventsPerProducer);
+    }
 }
 
 void TestPagingCallPatchVerification() {
@@ -760,7 +879,7 @@ int main() {
     TestShuangpinAbbreviatedSentenceBridge();
     TestBridgeSessionCalibration();
     TestRawBufferAndBridgeEndToEnd();
-    TestMultiClientResetRing();
+    TestMultiClientResetQueue();
     TestPagingCallPatchVerification();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";
