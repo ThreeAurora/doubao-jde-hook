@@ -3,6 +3,7 @@
 #ifdef _WIN64
 
 #include "common/win_util.h"
+#include "target/patch_verify.h"
 
 #include <cstring>
 
@@ -338,19 +339,42 @@ bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& p
     if (!process) {
         return false;
     }
-    unsigned char first = 0;
-    SIZE_T read = 0;
-    const auto* site =
-        reinterpret_cast<const unsigned char*>(exe_base) + profile.hook_site_rva;
-    const BOOL ok = ReadProcessMemory(process, site, &first, sizeof(first), &read);
-    CloseHandle(process);
-    if (!ok || read != sizeof(first)) {
-        return false;
-    }
+
+    const auto base_addr = reinterpret_cast<std::uintptr_t>(exe_base);
+    const auto site_addr = base_addr + profile.hook_site_rva;
+    bool patched = false;
+
     if (profile.strategy == HookStrategy::CandidateBuilderDetour) {
-        return first == 0xe9;
+        unsigned char first = 0;
+        SIZE_T read = 0;
+        if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), &first,
+                              sizeof(first), &read) &&
+            read == sizeof(first)) {
+            patched = (first == 0xe9);
+        }
+    } else if (profile.strategy == HookStrategy::PagingCountCallPatch) {
+        unsigned char block[8]{};
+        SIZE_T read = 0;
+        if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), block,
+                              sizeof(block), &read) &&
+            read == sizeof(block)) {
+            const auto orig_target = base_addr + profile.candidate_count_rva;
+            std::uintptr_t relay_target = 0;
+            if (ValidatePagingCallBlockPatch(block, site_addr, profile.count_call_offset,
+                                             orig_target, relay_target)) {
+                unsigned char relay_bytes[9]{};
+                SIZE_T relay_read = 0;
+                if (ReadProcessMemory(process, reinterpret_cast<const void*>(relay_target),
+                                      relay_bytes, sizeof(relay_bytes), &relay_read) &&
+                    relay_read == sizeof(relay_bytes)) {
+                    patched = MatchesPagingRelayPrologue(relay_bytes);
+                }
+            }
+        }
     }
-    return true;
+
+    CloseHandle(process);
+    return patched;
 }
 
 }  // namespace doubao_table::target

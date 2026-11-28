@@ -6,6 +6,7 @@
 #include "core/pipeline.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
+#include "target/patch_verify.h"
 
 #include <cassert>
 #include <iostream>
@@ -427,6 +428,50 @@ void TestBridgeSessionCalibration() {
     }
 }
 
+void TestPagingCallPatchVerification() {
+    using namespace doubao_table::target;
+
+    const std::uintptr_t exe_base = 0x140000000ULL;
+    const std::uintptr_t site = exe_base + 0x00f18ac0ULL;
+    const std::uintptr_t orig_count = exe_base + 0x01053fc0ULL;
+
+    // 1. Unpatched v1.0.0.23 call block -> MUST return false!
+    {
+        const unsigned char unpatched[8] = {0x48, 0x8b, 0xce, 0xe8, 0xf8, 0xb4, 0x13, 0x00};
+        std::uintptr_t target = 0;
+        EXPECT(!ValidatePagingCallBlockPatch(unpatched, site, 3, orig_count, target));
+        EXPECT(target == orig_count);
+    }
+
+    // 2. Patched call block pointing to a relay page -> returns true + decoded relay addr
+    {
+        const std::uintptr_t relay = exe_base - 0x00100000ULL;
+        const auto disp =
+            static_cast<std::int32_t>(static_cast<std::intptr_t>(relay) -
+                                      static_cast<std::intptr_t>(site + 8));
+        unsigned char patched[8] = {0x48, 0x8b, 0xce, 0xe8, 0, 0, 0, 0};
+        std::memcpy(patched + 4, &disp, sizeof(disp));
+        std::uintptr_t target = 0;
+        EXPECT(ValidatePagingCallBlockPatch(patched, site, 3, orig_count, target));
+        EXPECT(target == relay);
+    }
+
+    // 3. Wrong opcode prefix -> returns false
+    {
+        const unsigned char bad[8] = {0x90, 0x90, 0x90, 0xe8, 0x00, 0x10, 0x00, 0x00};
+        std::uintptr_t target = 0;
+        EXPECT(!ValidatePagingCallBlockPatch(bad, site, 3, orig_count, target));
+    }
+
+    // 4. Relay prologue check
+    {
+        const unsigned char valid_relay[9] = {0x48, 0x8b, 0xd7, 0xff, 0x25, 0, 0, 0, 0};
+        const unsigned char invalid_relay[9] = {0x48, 0x8b, 0x41, 0x10, 0x48, 0x2b, 0x41, 0x08, 0xc3};
+        EXPECT(MatchesPagingRelayPrologue(valid_relay));
+        EXPECT(!MatchesPagingRelayPrologue(invalid_relay));
+    }
+}
+
 void TestSchemeOverrides() {
     Scheme s = DefaultJdeScheme();
     std::istringstream ini(
@@ -458,6 +503,7 @@ int main() {
     TestPipelineRules();
     TestShuangpinAbbreviatedSentenceBridge();
     TestBridgeSessionCalibration();
+    TestPagingCallPatchVerification();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";
     return 0;
