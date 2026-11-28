@@ -541,41 +541,51 @@ void TestPagingCallPatchVerification() {
         EXPECT(!MatchesPagingRelayPrologue(invalid_relay));
     }
 
-    // 5. Dynamic interface-verified profile contract selection (Service -> Loader feedback)
+    // 5. Exact PE identity policy (only v1.1.1.12 and v1.0.0.23 are supported; unknown rejected)
     {
-        ResolvedProfileSnapshot file_default{};
-        file_default.pid = 777;
-        file_default.strategy = 1;
-        file_default.count_call_offset = 3;
-        file_default.hook_site_rva = 0x00f18ac0;
-        file_default.candidate_count_rva = 0x01053fc0;
+        EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, kV11112Timestamp, kV11112ImageSize) ==
+               ExactDoubaoVersion::V1_1_1_12);
+        EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, kV10023Timestamp, kV10023ImageSize) ==
+               ExactDoubaoVersion::V1_0_0_23);
+        // Unknown timestamp / size / architecture MUST be strictly rejected
+        EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, 0x12345678u, kV11112ImageSize) ==
+               ExactDoubaoVersion::Unsupported);
+        EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, kV10023Timestamp, 0x02000000u) ==
+               ExactDoubaoVersion::Unsupported);
+        EXPECT(MatchExactDoubaoPe(0x014cu, kV11112Timestamp, kV11112ImageSize) ==
+               ExactDoubaoVersion::Unsupported);
+    }
+
+    // 6. Health-check contract selection (defense-in-depth PID check & exact-version guard)
+    {
+        ResolvedProfileSnapshot file_exact{};
+        file_exact.pid = 777;
+        file_exact.strategy = 1;
+        file_exact.count_call_offset = 3;
+        file_exact.hook_site_rva = 0x00f18ac0;
+        file_exact.candidate_count_rva = 0x01053fc0;
 
         ResolvedProfileSnapshot service_unverified{};
         service_unverified.verified = false;
         service_unverified.pid = 777;
 
         ResolvedProfileSnapshot selected{};
-        // Unknown build before Service verifies interface -> MUST NOT trust guessed file RVAs!
-        EXPECT(!SelectHealthCheckContract(777, service_unverified, false, file_default, selected));
+        // Unrecognized build -> rejected
+        EXPECT(!SelectHealthCheckContract(777, service_unverified, false, file_exact, selected));
 
-        // Known exact version before Service publishes -> may use exact file RVAs
-        EXPECT(SelectHealthCheckContract(777, service_unverified, true, file_default, selected));
+        // Exact known version -> allowed with exact RVAs
+        EXPECT(SelectHealthCheckContract(777, service_unverified, true, file_exact, selected));
         EXPECT(selected.hook_site_rva == 0x00f18ac0);
 
-        // Unknown build AFTER Service uniquely verifies interfaces -> uses Service's real RVAs!
-        ResolvedProfileSnapshot service_dynamic{};
-        service_dynamic.verified = true;
-        service_dynamic.pid = 777;
-        service_dynamic.strategy = 1;
-        service_dynamic.count_call_offset = 3;
-        service_dynamic.hook_site_rva = 0x00fa1234;
-        service_dynamic.candidate_count_rva = 0x010b5678;
-        EXPECT(SelectHealthCheckContract(777, service_dynamic, false, file_default, selected));
-        EXPECT(selected.hook_site_rva == 0x00fa1234);
-        EXPECT(selected.candidate_count_rva == 0x010b5678);
+        // Verified Service snapshot matching current PID is preferred
+        ResolvedProfileSnapshot service_verified = file_exact;
+        service_verified.verified = true;
+        EXPECT(SelectHealthCheckContract(777, service_verified, true, file_exact, selected));
+        EXPECT(selected.pid == 777);
+        EXPECT(selected.verified);
 
-        // Stale PID snapshot from an older ImeService instance -> MUST NOT be used!
-        EXPECT(!SelectHealthCheckContract(888, service_dynamic, false, file_default, selected));
+        // Stale PID snapshot from an older ImeService instance -> MUST NOT be trusted!
+        EXPECT(!SelectHealthCheckContract(888, service_verified, false, file_exact, selected));
     }
 }
 

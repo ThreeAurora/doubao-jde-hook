@@ -149,25 +149,22 @@ bool IsFunctionStart(const unsigned char* image, const unsigned char* address) {
 }
 
 bool MatchByPeHeaders(const IMAGE_NT_HEADERS64* nt, DoubaoProfile& out) {
-    if (nt->Signature != IMAGE_NT_SIGNATURE ||
-        nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64) {
+    if (nt->Signature != IMAGE_NT_SIGNATURE) {
         return false;
     }
-    const DoubaoProfile known[] = {ProfileV11112(), ProfileV10023()};
-    for (const auto& candidate : known) {
-        if (nt->FileHeader.TimeDateStamp == candidate.timestamp &&
-            nt->OptionalHeader.SizeOfImage == candidate.image_size) {
-            out = candidate;
+    switch (MatchExactDoubaoPe(nt->FileHeader.Machine, nt->FileHeader.TimeDateStamp,
+                               nt->OptionalHeader.SizeOfImage)) {
+        case ExactDoubaoVersion::V1_1_1_12:
+            out = ProfileV11112();
             return true;
-        }
+        case ExactDoubaoVersion::V1_0_0_23:
+            out = ProfileV10023();
+            return true;
+        case ExactDoubaoVersion::Unsupported:
+        default:
+            out = DoubaoProfile{};
+            return false;
     }
-    // Unknown x64 build: enable interface-contract probe using PagingCountCallPatch.
-    // ResolveAndVerifyLayout requires every single hook site and native function
-    // interface to match uniquely across .text + .pdata; otherwise hooking is refused.
-    out = ProfileV10023();
-    out.version_name = "dynamic-x64";
-    out.exact_known_version = false;
-    return true;
 }
 
 }  // namespace

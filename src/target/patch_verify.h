@@ -7,6 +7,37 @@
 
 namespace doubao_table::target {
 
+inline constexpr std::uint16_t kImageMachineAmd64 = 0x8664;
+inline constexpr std::uint32_t kV11112Timestamp = 0x6b0174c1u;
+inline constexpr std::uint32_t kV11112ImageSize = 0x02092000u;
+inline constexpr std::uint32_t kV10023Timestamp = 0x6ae856b7u;
+inline constexpr std::uint32_t kV10023ImageSize = 0x01f8d000u;
+
+enum class ExactDoubaoVersion {
+    Unsupported,
+    V1_1_1_12,
+    V1_0_0_23,
+};
+
+// Exact PE identity check: only verified Doubao builds are allowed to be hooked.
+// Unknown builds are strictly rejected because internal struct layouts (engine,
+// ranked_result, candidate fields, input_state deadlock semantics) cannot be
+// proven by code signatures alone.
+inline ExactDoubaoVersion MatchExactDoubaoPe(std::uint16_t machine,
+                                             std::uint32_t timestamp,
+                                             std::uint32_t image_size) {
+    if (machine != kImageMachineAmd64) {
+        return ExactDoubaoVersion::Unsupported;
+    }
+    if (timestamp == kV11112Timestamp && image_size == kV11112ImageSize) {
+        return ExactDoubaoVersion::V1_1_1_12;
+    }
+    if (timestamp == kV10023Timestamp && image_size == kV10023ImageSize) {
+        return ExactDoubaoVersion::V1_0_0_23;
+    }
+    return ExactDoubaoVersion::Unsupported;
+}
+
 inline constexpr std::array<unsigned char, 4> kPagingCallPrefix{0x48, 0x8b, 0xce, 0xe8};
 inline constexpr std::array<unsigned char, 9> kPagingRelayPrologue{
     0x48, 0x8b, 0xd7,                    // mov rdx, rdi
