@@ -17,7 +17,7 @@
 ## 目录
 
 - `src/` —— 全部源码（装载器、两层 hook、码表与配置）
-- `analysis/build_guarded.ps1` —— 构建脚本（必须用 PowerShell 7 运行）
+- `build.ps1` —— 构建脚本（必须用 PowerShell 7 运行）
 - 构建产物落在本地 `doubao-hook-next/dist/x64-guarded/`，不进仓库
 - `analysis/` —— 构建期的校验与分析工具
 - `release/` —— 历史分发包
@@ -26,7 +26,7 @@
 ## 构建
 
 ```
-pwsh -NoProfile -File analysis/build_guarded.ps1
+pwsh -NoProfile -File build.ps1
 ```
 
 产物在 `doubao-hook-next/dist/x64-guarded/DoubaoTableHook.exe`，放到任意目录运行即可。DLL 有改动时需要重启一次 `ImeService`，新副本才会被加载。

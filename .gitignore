@@ -16,8 +16,7 @@ scripts/
 release/
 外挂/
 backup/
-analysis/*
-!analysis/build_guarded.ps1
+analysis/
 *.md
 !README.md
 *.zip
