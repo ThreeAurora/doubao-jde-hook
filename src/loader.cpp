@@ -922,8 +922,15 @@ bool ProbeChineseInputNow(HWND window) {
         const LRESULT result = SendMessageTimeoutW(
             ime_window, WM_IME_CONTROL, 0x0001, 0,
             SMTO_ABORTIFHUNG, 60, &conversion);
-        if (result != 0) {
-            return (conversion & IME_CMODE_NATIVE) != 0;
+        // Doubao is a TSF input method. Its legacy default IME window answers
+        // this query with IME_CMODE_ALPHANUMERIC (conversion == 1, no native
+        // bit) even while it is composing Chinese, so trusting that answer
+        // cleared the code buffer on every keystroke inside QQ and the table
+        // block vanished with the hook still installed. A positive native bit
+        // is proof of Chinese; its absence is not proof of English, so fall
+        // through to the keyboard layout instead.
+        if (result != 0 && (conversion & IME_CMODE_NATIVE) != 0) {
+            return true;
         }
     }
     // Neither path answered: on a pure Chromium/Electron host (doubao's own
