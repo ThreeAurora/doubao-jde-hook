@@ -295,19 +295,18 @@ bool ServiceManager::ResolveHealthCheckContract(
 }
 
 bool ServiceManager::NativeSelectionSupported() {
-    if (control_) {
-        target::ResolvedProfileSnapshot service_snap{};
-        if (control_->ReadResolvedProfile(service_snap) && service_snap.verified) {
-            return service_snap.native_selection;
-        }
-    }
-    if (!profile_detected_) {
-        const DWORD pid = FindImeServicePid();
-        if (pid) {
+    const DWORD pid = FindImeServicePid();
+    if (pid) {
+        if (!profile_detected_) {
             RefreshActiveProfile(pid);
         }
+        target::ResolvedProfileSnapshot contract{};
+        if (ResolveHealthCheckContract(pid, contract)) {
+            return contract.native_selection;
+        }
     }
-    return profile_detected_ && active_profile_.native_selection;
+    return profile_detected_ && active_profile_.exact_known_version &&
+           active_profile_.native_selection;
 }
 
 DWORD ServiceManager::RecoverPollutedService() {
