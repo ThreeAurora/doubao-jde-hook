@@ -1,11 +1,10 @@
-#include "unified_index.h"
+#include "core/unified_index.h"
 
 #include <algorithm>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 
-namespace doubao_table {
+namespace doubao_table::core {
 namespace {
 
 std::uint16_t ReadU16(const std::uint8_t* p) {
@@ -21,8 +20,8 @@ std::uint32_t ReadU32(const std::uint8_t* p) {
 
 }  // namespace
 
-bool UnifiedIndex::Load(const std::wstring& path) {
-    std::ifstream input(std::filesystem::path(path), std::ios::binary);
+bool UnifiedIndex::Load(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
     if (!input) {
         return false;
     }
@@ -63,7 +62,7 @@ bool UnifiedIndex::Load(const std::wstring& path) {
     return true;
 }
 
-std::vector<UnifiedEntry> UnifiedIndex::Lookup(const std::string& base) const {
+std::vector<UnifiedEntry> UnifiedIndex::Lookup(std::string_view base) const {
     std::vector<UnifiedEntry> result;
     if (data_.empty() || base.empty()) {
         return result;
@@ -82,8 +81,7 @@ std::vector<UnifiedEntry> UnifiedIndex::Lookup(const std::string& base) const {
         }
         const int cmp = std::memcmp(data_.data() + pool_off_ + off, base.data(),
                                     std::min<std::size_t>(len, base.size()));
-        const bool equal = cmp == 0 && len == base.size();
-        if (equal) {
+        if (cmp == 0 && len == base.size()) {
             found = mid;
             break;
         }
@@ -132,4 +130,4 @@ std::vector<UnifiedEntry> UnifiedIndex::Lookup(const std::string& base) const {
     return result;
 }
 
-}  // namespace doubao_table
+}  // namespace doubao_table::core

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
-namespace doubao_table {
+namespace doubao_table::core {
 
 struct UnifiedEntry {
     std::string word;
@@ -15,13 +17,13 @@ struct UnifiedEntry {
     std::uint32_t rank = 0;
 };
 
+// Compact read-only DBIX v1 binary dictionary index (optional).
 class UnifiedIndex {
 public:
-    bool Load(const std::wstring& path);
+    bool Load(const std::filesystem::path& path);
     bool loaded() const { return !data_.empty(); }
 
-    // Exact base lookup. Returns entries ordered by source/rank.
-    std::vector<UnifiedEntry> Lookup(const std::string& base) const;
+    std::vector<UnifiedEntry> Lookup(std::string_view base) const;
 
 private:
     std::vector<std::uint8_t> data_;
@@ -33,4 +35,4 @@ private:
     std::uint32_t pool_off_ = 0;
 };
 
-}  // namespace doubao_table
+}  // namespace doubao_table::core

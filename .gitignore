@@ -7,6 +7,7 @@ stage2_result.json
 .workbuddy/
 
 # 构建产物与码表数据（体积大，不进版本库）
+dist/
 doubao-hook-next/
 analysis/__pycache__/
 analysis/*.png

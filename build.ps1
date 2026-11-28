@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = 'E:\CCSpace\projects\2026\09\豆包五笔词表逆向'
@@ -12,10 +12,40 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item -LiteralPath (Join-Path $base 'dist\x64-selfheal\code_table.txt') -Destination (Join-Path $out 'code_table.txt') -Force
 Copy-Item -LiteralPath (Join-Path $base 'dist\x64-selfheal\aux1.tsv') -Destination (Join-Path $out 'aux1.tsv') -Force
 
+$dllSources = @(
+    'common/log.cpp',
+    'core/scheme.cpp',
+    'core/alias_rule.cpp',
+    'core/code_table.cpp',
+    'core/aux_table.cpp',
+    'core/unified_index.cpp',
+    'core/pipeline.cpp',
+    'core/shuangpin.cpp',
+    'target/doubao_profile.cpp',
+    'target/trampoline.cpp',
+    'service/service_hook.cpp',
+    'client/client_hook.cpp',
+    'client/dll_main.cpp'
+)
+
+$loaderSources = @(
+    'common/log.cpp',
+    'core/scheme.cpp',
+    'core/alias_rule.cpp',
+    'core/code_table.cpp',
+    'target/doubao_profile.cpp',
+    'loader/settings.cpp',
+    'loader/payload.cpp',
+    'loader/injector.cpp',
+    'loader/keyboard.cpp',
+    'loader/tray.cpp',
+    'loader/main.cpp'
+)
+
 Push-Location -LiteralPath $srcDir
 try {
-    & $compiler -std=c++17 -Os -s -DUNICODE -D_UNICODE -shared `
-        hook.cpp service_hook.cpp code_table.cpp unified_index.cpp shuangpin_decode.cpp `
+    & $compiler -std=c++17 -Os -s -DUNICODE -D_UNICODE -I. -shared `
+        @dllSources `
         -o (Join-Path $out 'DoubaoTableHook.dll') -luser32 -lkernel32 -limm32 `
         -lole32 -luuid `
         -static-libgcc -static-libstdc++
@@ -34,7 +64,7 @@ try {
         throw "Resource compile failed: $LASTEXITCODE"
     }
 
-    & $compiler -std=c++17 -Os -s -DUNICODE -D_UNICODE loader.cpp code_table.cpp `
+    & $compiler -std=c++17 -Os -s -DUNICODE -D_UNICODE -I. @loaderSources `
         (Join-Path $out 'resources.o') -o (Join-Path $out 'DoubaoTableHook.exe') `
         -luser32 -lkernel32 -lshell32 -ladvapi32 -limm32 -static-libgcc -static-libstdc++ -mwindows
     if ($LASTEXITCODE -ne 0) {

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+OUT_DIR="${1:-dist/x64}"
+ZIG_BIN="${ZIG:-$(command -v zig || true)}"
+
+if [[ -z "$ZIG_BIN" ]]; then
+    echo "error: zig not found in PATH (set ZIG=/path/to/zig)" >&2
+    exit 1
+fi
+
+CORE_SRCS=(
+    src/core/scheme.cpp
+    src/core/alias_rule.cpp
+    src/core/code_table.cpp
+    src/core/aux_table.cpp
+    src/core/unified_index.cpp
+    src/core/pipeline.cpp
+    src/core/shuangpin.cpp
+)
+
+DLL_SRCS=(
+    "${CORE_SRCS[@]}"
+    src/common/log.cpp
+    src/target/doubao_profile.cpp
+    src/target/trampoline.cpp
+    src/service/service_hook.cpp
+    src/client/client_hook.cpp
+    src/client/dll_main.cpp
+)
+
+LOADER_SRCS=(
+    src/common/log.cpp
+    src/core/scheme.cpp
+    src/core/alias_rule.cpp
+    src/core/code_table.cpp
+    src/target/doubao_profile.cpp
+    src/loader/settings.cpp
+    src/loader/payload.cpp
+    src/loader/injector.cpp
+    src/loader/keyboard.cpp
+    src/loader/tray.cpp
+    src/loader/main.cpp
+)
+
+mkdir -p "$OUT_DIR"
+
+echo "==> Running host core unit tests"
+TEST_BIN="$OUT_DIR/core_tests"
+"$ZIG_BIN" c++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc \
+    "${CORE_SRCS[@]}" tests/core_tests.cpp -o "$TEST_BIN"
+"$TEST_BIN"
+rm -f "$TEST_BIN"
+
+echo "==> Building Windows x64 DoubaoTableHook.dll via zig c++"
+"$ZIG_BIN" c++ -target x86_64-windows-gnu -std=c++17 -Os -s -Wall -Wextra \
+    -DUNICODE -D_UNICODE -Isrc -shared \
+    "${DLL_SRCS[@]}" \
+    -o "$OUT_DIR/DoubaoTableHook.dll" \
+    -luser32 -lkernel32 -limm32 -lole32 -luuid
+
+echo "==> Compiling loader resources"
+RES_OBJ="$OUT_DIR/loader_icon.res"
+"$ZIG_BIN" rc src/loader_icon.rc "$RES_OBJ"
+
+echo "==> Building Windows x64 DoubaoTableHook.exe via zig c++"
+"$ZIG_BIN" c++ -target x86_64-windows-gnu -std=c++17 -Os -s -Wall -Wextra \
+    -DUNICODE -D_UNICODE -Isrc \
+    "${LOADER_SRCS[@]}" "$RES_OBJ" \
+    -o "$OUT_DIR/DoubaoTableHook.exe" \
+    -Wl,--subsystem,windows -luser32 -lkernel32 -lshell32 -ladvapi32 -limm32
+rm -f "$RES_OBJ"
+
+echo "==> Build outputs in $OUT_DIR:"
+ls -lh "$OUT_DIR/DoubaoTableHook.dll" "$OUT_DIR/DoubaoTableHook.exe"
