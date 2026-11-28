@@ -18,6 +18,7 @@ CORE_SRCS=(
     src/core/unified_index.cpp
     src/core/pipeline.cpp
     src/core/shuangpin.cpp
+    src/core/bridge_session.cpp
 )
 
 DLL_SRCS=(

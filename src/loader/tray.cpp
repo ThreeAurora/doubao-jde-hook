@@ -69,6 +69,7 @@ void TrayApp::ShowMenu() {
         case kMenuFullPinyinBridge: {
             const bool next = !bridge;
             control_->SetFullPinyinBridge(next);
+            control_->BumpCompositionGeneration();
             WriteSetting(L"FullPinyinBridge", next ? 1 : 0);
             break;
         }

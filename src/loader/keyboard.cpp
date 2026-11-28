@@ -146,6 +146,9 @@ KeyboardProcessor::RawWindowState* KeyboardProcessor::StateFor(HWND window) {
 
 void KeyboardProcessor::PublishRaw(RawWindowState& state) {
     if (control_) {
+        if (state.length == 0) {
+            control_->BumpCompositionGeneration();
+        }
         state.sequence = control_->PublishRawKeys(std::string_view(state.keys, state.length));
     }
 }
@@ -302,6 +305,7 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
         GetWindowThreadProcessId(foreground, &fg_pid);
         if (control_) {
             control_->SetForegroundPid(fg_pid);
+            control_->BumpCompositionGeneration();
         }
         PublishRaw(*StateFor(foreground));
     }

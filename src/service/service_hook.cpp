@@ -51,6 +51,9 @@ common::FileLogger g_logger;
 std::mutex g_native_cache_mutex;
 std::string g_native_cache_code;
 std::vector<std::string> g_native_cache_words;
+// Serializes SeqlockText writes from ImeService in case multiple engine threads
+// invoke candidate callbacks concurrently (enforces single-writer invariant).
+std::mutex g_ipc_write_mutex;
 
 thread_local bool tl_in_prepend = false;
 thread_local void* tl_last_result = nullptr;
@@ -136,7 +139,10 @@ void PrependCodeTable(const unsigned char* engine, void* result) {
         ipc::ControlView& ctrl;
         std::string key;
         LONG seq;
-        ~ReadyGuard() { ctrl.SetCandidateReady(key, seq); }
+        ~ReadyGuard() {
+            std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
+            ctrl.SetCandidateReady(key, seq);
+        }
     } ready_guard{control, code, control.raw_seq()};
 
     unsigned int page_size = 9;
@@ -178,7 +184,10 @@ void PrependCodeTable(const unsigned char* engine, void* result) {
                 g_native_cache_code = native_code;
                 g_native_cache_words = std::move(pool);
             }
-            control.SetCacheReady(native_code, control.active_seq());
+            {
+                std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
+                control.SetCacheReady(native_code, control.active_seq());
+            }
             g_logger.Log("service", "cached native 4-code=%s mapped=%s native=%zu",
                          code.c_str(), native_code.c_str(), native_count);
         } else if (g_scheme.aux_enabled && code.size() == g_scheme.aux_base_len + 1) {

@@ -8,6 +8,7 @@
 
 #include "common/win_util.h"
 #include "core/alias_rule.h"
+#include "core/bridge_session.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
 #include "ipc/control_block.h"
@@ -17,10 +18,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 
 namespace doubao_table::client {
 namespace {
@@ -42,9 +45,10 @@ KeyEventFn g_orig_key_event = nullptr;
 std::mutex g_install_mutex;
 std::atomic<bool> g_client_installed{false};
 
-// Full-pinyin bridge translation state (protected by g_bridge_mutex).
+// Per-pipe calibrated bridge sessions; g_bridge_mutex serializes the entire
+// read-calibrate-replay-update sequence for thread safety.
 std::mutex g_bridge_mutex;
-std::string g_sent_letters;
+std::unordered_map<std::string, core::BridgeSession> g_sessions;
 std::once_flag g_scheme_once;
 core::Scheme g_scheme = core::DefaultJdeScheme();
 core::AliasEngine g_aliases;
@@ -62,6 +66,38 @@ void EnsureSchemeLoaded() {
 
 bool IsLetterKey(int key) {
     return key >= 'A' && key <= 'Z';
+}
+
+std::string PipeKey(const char* pipe) {
+    return pipe ? std::string(pipe) : std::string();
+}
+
+void InvalidateAllSessions() {
+    std::lock_guard<std::mutex> lock(g_bridge_mutex);
+    g_sessions.clear();
+}
+
+void ResetPipeSession(const char* pipe) {
+    std::lock_guard<std::mutex> lock(g_bridge_mutex);
+    const auto it = g_sessions.find(PipeKey(pipe));
+    if (it != g_sessions.end()) {
+        core::ResetBridgeSession(it->second);
+    }
+}
+
+std::string ReadRealComposition(const char* pipe) {
+    if (!g_orig_get_comp) {
+        return {};
+    }
+    char buf[4096]{};
+    int cursor = 0;
+    const int length = g_orig_get_comp(pipe, buf, static_cast<int>(sizeof(buf)), &cursor);
+    if (length <= 0) {
+        return {};
+    }
+    const std::size_t clamped =
+        std::min<std::size_t>(static_cast<std::size_t>(length), sizeof(buf) - 1);
+    return std::string(buf, clamped);
 }
 
 bool TsfCompositionActive() {
@@ -109,12 +145,14 @@ bool TsfCompositionActive() {
 
 void WriteRawCompDisplay(const std::string& raw, char* comp, int comp_capacity,
                          int* comp_length, int* cursor) {
-    if (!comp || comp_capacity <= 0 || raw.empty()) {
+    if (!comp || comp_capacity <= 0) {
         return;
     }
     const int length = static_cast<int>(
         std::min<std::size_t>(raw.size(), static_cast<std::size_t>(comp_capacity - 1)));
-    std::memcpy(comp, raw.data(), static_cast<std::size_t>(length));
+    if (length > 0) {
+        std::memcpy(comp, raw.data(), static_cast<std::size_t>(length));
+    }
     comp[length] = '\0';
     if (comp_length) {
         *comp_length = length;
@@ -124,7 +162,21 @@ void WriteRawCompDisplay(const std::string& raw, char* comp, int comp_capacity,
     }
 }
 
+void ClearTextBuffer(char* buf, int capacity, int* length) {
+    if (buf && capacity > 0) {
+        buf[0] = '\0';
+    }
+    if (length) {
+        *length = 0;
+    }
+}
+
 int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* cursor) {
+    const int real_len = g_orig_get_comp(pipe, output, capacity, cursor);
+    if (real_len <= 0) {
+        // Real composition is empty: never fabricate raw echo over an idle window.
+        return real_len;
+    }
     ipc::ControlView control;
     if (control && (control.alias_enabled() || control.full_pinyin_bridge())) {
         const std::string keys = control.raw_keys();
@@ -139,7 +191,7 @@ int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* curso
             return length;
         }
     }
-    return g_orig_get_comp(pipe, output, capacity, cursor);
+    return real_len;
 }
 
 int __cdecl HookKeyDown(const char* pipe, int key, unsigned long long timestamp,
@@ -151,67 +203,62 @@ int __cdecl HookKeyUp(const char* pipe, int key) {
     return g_orig_key_up(pipe, key);
 }
 
-// Incrementally rewrite Doubao's Full-Pinyin composition so it matches `target_letters`.
-// Monotonic prefix extensions only append new letters (zero flicker); divergences
-// (such as backspace or switching from double-pinyin to initials sentence like wjyglz)
-// cleanly rebuild via RPC without emitting synthetic keyboard events.
+// Calibrated per-pipe bridge sync:
+// 1. Reads Doubao's real composition via g_orig_get_comp()
+// 2. Plans minimal safe action via core::PlanBridgeSync()
+// 3. Uses VK_ESCAPE into private buffers (never blind N backspaces) when resetting
+// 4. Replays only delta on monotonic prefix, or full target on empty/reset
+// 5. Updates session state and raw display echo only while active.
 int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long timestamp,
                               const char* process, int arg5, int arg6, int arg7, int arg8,
-                              unsigned char arg9, const std::string& raw,
-                              const std::string& target_letters,
+                              unsigned char arg9, std::uint64_t generation,
+                              const std::string& raw, const std::string& target_letters,
                               char* commit, int commit_capacity, int* commit_length,
                               char* comp, int comp_capacity, int* comp_length, int* cursor) {
-    std::string previous;
-    {
-        std::lock_guard<std::mutex> lock(g_bridge_mutex);
-        previous = g_sent_letters;
+    std::lock_guard<std::mutex> lock(g_bridge_mutex);
+    auto& session = g_sessions[PipeKey(pipe)];
+
+    const std::string actual_comp = ReadRealComposition(pipe);
+    const core::BridgeSyncDecision decision = core::PlanBridgeSync(
+        session, generation, actual_comp, target_letters, key == VK_BACK);
+
+    int result = 1;
+    if (decision.cancel_existing) {
+        char private_commit[0x400]{};
+        char private_comp[0x400]{};
+        int private_commit_len = 0;
+        int private_comp_len = 0;
+        int private_cursor = 0;
+        result = g_orig_key_event(pipe, VK_ESCAPE, timestamp, process, arg5, arg6, arg7, arg8,
+                                  arg9, private_commit, sizeof(private_commit),
+                                  &private_commit_len, private_comp, sizeof(private_comp),
+                                  &private_comp_len, &private_cursor);
     }
 
-    if (target_letters.empty()) {
-        int res = g_orig_key_event(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9,
-                                   commit, commit_capacity, commit_length, comp, comp_capacity,
-                                   comp_length, cursor);
-        std::lock_guard<std::mutex> lock(g_bridge_mutex);
-        g_sent_letters.clear();
-        return res;
-    }
-
-    std::size_t common = 0;
-    if (key != VK_BACK) {
-        while (common < previous.size() && common < target_letters.size() &&
-               previous[common] == target_letters[common]) {
-            ++common;
+    if (decision.letters_to_send.empty()) {
+        ClearTextBuffer(commit, commit_capacity, commit_length);
+        if (!decision.needs_raw_display) {
+            ClearTextBuffer(comp, comp_capacity, comp_length);
+            if (cursor) {
+                *cursor = 0;
+            }
+        }
+    } else {
+        for (const char ch : decision.letters_to_send) {
+            if (ch < 'a' || ch > 'z') {
+                continue;
+            }
+            const int vk = static_cast<int>(ch - 'a' + 'A');
+            result = g_orig_key_event(pipe, vk, timestamp, process, arg5, arg6, arg7, arg8, arg9,
+                                      commit, commit_capacity, commit_length, comp, comp_capacity,
+                                      comp_length, cursor);
         }
     }
 
-    int result = 0;
-    if (common != previous.size()) {
-        for (std::size_t i = 0; i < previous.size(); ++i) {
-            result = g_orig_key_event(pipe, VK_BACK, timestamp, process, arg5, arg6, arg7, arg8,
-                                      arg9, commit, commit_capacity, commit_length, comp,
-                                      comp_capacity, comp_length, cursor);
-        }
-        common = 0;
+    core::CommitBridgeSync(session, generation, raw, target_letters);
+    if (decision.needs_raw_display) {
+        WriteRawCompDisplay(raw, comp, comp_capacity, comp_length, cursor);
     }
-
-    for (std::size_t i = common; i < target_letters.size(); ++i) {
-        const char ch = target_letters[i];
-        if (ch < 'a' || ch > 'z') {
-            continue;
-        }
-        const int vk = static_cast<int>(ch - 'a' + 'A');
-        result = g_orig_key_event(pipe, vk, timestamp, process, arg5, arg6, arg7, arg8, arg9,
-                                  commit, commit_capacity, commit_length, comp, comp_capacity,
-                                  comp_length, cursor);
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(g_bridge_mutex);
-        g_sent_letters = target_letters;
-    }
-
-    // Show user's original shuangpin keys in the inline composition text.
-    WriteRawCompDisplay(raw, comp, comp_capacity, comp_length, cursor);
     return result;
 }
 
@@ -230,34 +277,42 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
         if ((IsLetterKey(key) && !shift && !caps && !ctrl_alt) || key == VK_BACK) {
             EnsureSchemeLoaded();
             const std::string raw = control.raw_keys();
+            const auto generation = static_cast<std::uint64_t>(control.composition_generation());
             if (!raw.empty()) {
                 const auto expansion = core::ExpandForFullPinyin(
                     raw, g_aliases, g_scheme.aux_enabled, g_scheme.aux_base_len);
                 if (!expansion.letters.empty()) {
                     return SyncFullPinyinComposition(
-                        pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, raw,
-                        expansion.letters, commit, commit_capacity, commit_length, comp,
+                        pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, generation,
+                        raw, expansion.letters, commit, commit_capacity, commit_length, comp,
                         comp_capacity, comp_length, cursor);
                 }
             } else if (key == VK_BACK) {
-                std::lock_guard<std::mutex> lock(g_bridge_mutex);
-                g_sent_letters.clear();
+                // Backspace emptied raw keys: cancel active Doubao composition if non-empty,
+                // never backspace past an empty composition.
+                return SyncFullPinyinComposition(
+                    pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, generation,
+                    std::string(), std::string(), commit, commit_capacity, commit_length, comp,
+                    comp_capacity, comp_length, cursor);
             }
-        } else {
-            const bool ends_comp = key == VK_SPACE || key == VK_RETURN || key == VK_ESCAPE ||
-                                   (key >= '1' && key <= '9') || key == VK_OEM_1 ||
-                                   key == VK_OEM_7 || key == VK_SHIFT || key == VK_LSHIFT ||
-                                   key == VK_RSHIFT;
-            if (ends_comp) {
-                std::lock_guard<std::mutex> lock(g_bridge_mutex);
-                g_sent_letters.clear();
-            }
+        }
+
+        const bool ends_comp = key == VK_SPACE || key == VK_RETURN || key == VK_ESCAPE ||
+                               (key >= '1' && key <= '9') || key == VK_OEM_1 ||
+                               key == VK_OEM_7 || key == VK_SHIFT || key == VK_LSHIFT ||
+                               key == VK_RSHIFT;
+        if (ends_comp) {
+            // Let original RPC finish committing/cancelling FIRST, then clear session.
+            struct SessionResetGuard {
+                const char* p;
+                ~SessionResetGuard() { ResetPipeSession(p); }
+            } reset_guard{pipe};
+            return g_orig_key_event(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9,
+                                    commit, commit_capacity, commit_length, comp, comp_capacity,
+                                    comp_length, cursor);
         }
     } else {
-        std::lock_guard<std::mutex> lock(g_bridge_mutex);
-        if (!g_sent_letters.empty()) {
-            g_sent_letters.clear();
-        }
+        InvalidateAllSessions();
     }
 
     return g_orig_key_event(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, commit,
@@ -355,6 +410,11 @@ void PublishCompositionState() {
             }
         }
     }
+    if (!active) {
+        // Composition ended externally (mouse click, focus loss, etc.):
+        // invalidate cached bridge sessions immediately.
+        InvalidateAllSessions();
+    }
     ipc::ControlView control;
     if (control) {
         control.SetCompositionActive(active);
@@ -395,6 +455,7 @@ void EnsureClientHook() {
 }
 
 void UninstallClientHook() {
+    InvalidateAllSessions();
     if (!g_client_installed.load(std::memory_order_acquire)) {
         return;
     }

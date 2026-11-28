@@ -21,6 +21,7 @@ $dllSources = @(
     'core/unified_index.cpp',
     'core/pipeline.cpp',
     'core/shuangpin.cpp',
+    'core/bridge_session.cpp',
     'target/doubao_profile.cpp',
     'target/trampoline.cpp',
     'service/service_hook.cpp',

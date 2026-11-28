@@ -13,7 +13,7 @@ namespace doubao_table::ipc {
 inline constexpr wchar_t kLoaderMutex[] = L"Local\\DoubaoTableHook.Loader";
 inline constexpr wchar_t kTrayMutex[] = L"Local\\DoubaoTableHook.Tray";
 inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control";
-inline constexpr LONG kProtocolVersion = 2;
+inline constexpr LONG kProtocolVersion = 3;
 
 // Tear-free cross-process fixed-size string slot protected by a seqlock.
 template <std::size_t Capacity>
@@ -74,6 +74,7 @@ struct ControlBlock {
     // Active raw keystroke buffer (written by loader keyboard processor).
     volatile LONG raw_seq;
     volatile LONG active_seq;
+    volatile LONG composition_generation;
     SeqlockText<64> raw_keys;
 
     // Handshake for 4-code native candidate caching (written by service, read by loader).
@@ -164,6 +165,9 @@ public:
     }
     LONG active_seq() const {
         return state_ ? InterlockedCompareExchange(&state_->active_seq, 0, 0) : 0;
+    }
+    LONG composition_generation() const {
+        return state_ ? InterlockedCompareExchange(&state_->composition_generation, 0, 0) : 0;
     }
     LONG foreground_pid() const {
         return state_ ? InterlockedCompareExchange(&state_->foreground_pid, 0, 0) : 0;
@@ -307,6 +311,12 @@ public:
         const LONG seq = InterlockedIncrement(&state_->raw_seq);
         InterlockedExchange(&state_->active_seq, seq);
         return seq;
+    }
+    LONG BumpCompositionGeneration() {
+        return state_ ? InterlockedIncrement(&state_->composition_generation) : 0;
+    }
+    LONG CompositionGeneration() const {
+        return state_ ? InterlockedCompareExchange(&state_->composition_generation, 0, 0) : 0;
     }
 
     bool ReadFlags(bool& single_char, bool& disabled) const {

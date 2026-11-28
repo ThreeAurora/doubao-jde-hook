@@ -1,6 +1,7 @@
 #include "common/utf8.h"
 #include "core/alias_rule.h"
 #include "core/aux_table.h"
+#include "core/bridge_session.h"
 #include "core/code_table.h"
 #include "core/pipeline.h"
 #include "core/scheme.h"
@@ -340,6 +341,92 @@ void TestShuangpinAbbreviatedSentenceBridge() {
     }
 }
 
+void TestBridgeSessionCalibration() {
+    BridgeSession session;
+
+    // 1. Fresh empty composition -> replay full target, never cancel/backspace
+    {
+        const auto d = PlanBridgeSync(session, 1, "", "sh", false);
+        EXPECT(!d.cancel_existing);
+        EXPECT(d.letters_to_send == "sh");
+        EXPECT(d.needs_raw_display);
+        CommitBridgeSync(session, 1, "u", "sh");
+    }
+
+    // 2. Monotonic append with Doubao display separator ('shi') -> append suffix only
+    {
+        const auto d = PlanBridgeSync(session, 1, "sh", "shi", false);
+        EXPECT(!d.cancel_existing);
+        EXPECT(d.letters_to_send == "i");
+        CommitBridgeSync(session, 1, "ui", "shi");
+
+        const auto d2 = PlanBridgeSync(session, 1, "shi'", "shish", false);
+        EXPECT(!d2.cancel_existing);
+        EXPECT(d2.letters_to_send == "sh");
+        CommitBridgeSync(session, 1, "uiu", "shish");
+
+        const auto d3 = PlanBridgeSync(session, 1, "shi'sh", "shishi", false);
+        EXPECT(!d3.cancel_existing);
+        EXPECT(d3.letters_to_send == "i");
+        CommitBridgeSync(session, 1, "uiui", "shishi");
+    }
+
+    // 3. R2 safety invariant: mouse click committed composition externally (actual is empty),
+    //    user then types the EXACT SAME code "uiui" again -> MUST replay full target, NOT skip!
+    {
+        const auto d = PlanBridgeSync(session, 1, "", "shishi", false);
+        EXPECT(!d.cancel_existing);
+        EXPECT(d.letters_to_send == "shishi");
+        EXPECT(d.needs_raw_display);
+    }
+
+    // 4. R2 safety invariant: mouse click cancelled composition (actual is empty),
+    //    user types DIFFERENT code -> MUST NOT cancel/backspace!
+    {
+        const auto d = PlanBridgeSync(session, 1, "", "wjyglz", false);
+        EXPECT(!d.cancel_existing);
+        EXPECT(d.letters_to_send == "wjyglz");
+    }
+
+    // 5. Divergence (e.g. double-pinyin prefix -> initials sentence or backspace) with active comp
+    //    -> cancel real composition via Esc and replay full target
+    {
+        const auto d_bs = PlanBridgeSync(session, 1, "shi'shi", "shish", true);
+        EXPECT(d_bs.cancel_existing);
+        EXPECT(d_bs.letters_to_send == "shish");
+
+        const auto d_div = PlanBridgeSync(session, 1, "shi'shi", "wjyglz", false);
+        EXPECT(d_div.cancel_existing);
+        EXPECT(d_div.letters_to_send == "wjyglz");
+    }
+
+    // 6. State drift (actual != session.sent) -> Esc cancel + full replay (never N backspaces)
+    {
+        const auto d = PlanBridgeSync(session, 1, "other", "shishi", false);
+        EXPECT(d.cancel_existing);
+        EXPECT(d.letters_to_send == "shishi");
+    }
+
+    // 7. Generation changed while actual comp is non-empty -> cancel and replay cleanly
+    {
+        const auto d = PlanBridgeSync(session, 2, "shi'shi", "shishi", false);
+        EXPECT(d.cancel_existing);
+        EXPECT(d.letters_to_send == "shishi");
+    }
+
+    // 8. Backspace empties target: cancel only if actual comp is non-empty
+    {
+        const auto d_active = PlanBridgeSync(session, 1, "sh", "", true);
+        EXPECT(d_active.cancel_existing);
+        EXPECT(d_active.letters_to_send.empty());
+        EXPECT(!d_active.needs_raw_display);
+
+        const auto d_empty = PlanBridgeSync(session, 1, "", "", true);
+        EXPECT(!d_empty.cancel_existing);
+        EXPECT(d_empty.letters_to_send.empty());
+    }
+}
+
 void TestSchemeOverrides() {
     Scheme s = DefaultJdeScheme();
     std::istringstream ini(
@@ -370,6 +457,7 @@ int main() {
     TestCodeTableAndAliasExcludesAbbreviated();
     TestPipelineRules();
     TestShuangpinAbbreviatedSentenceBridge();
+    TestBridgeSessionCalibration();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";
     return 0;
