@@ -44,9 +44,8 @@ inline constexpr std::array<unsigned char, 9> kPagingRelayPrologue{
     0xff, 0x25, 0x00, 0x00, 0x00, 0x00,  // jmp qword ptr [rip+0]
 };
 
-// Cross-process snapshot of the verified hook interface contract published by
-// Service Hook back to Loader so dynamic interface-verified builds use the
-// exact resolved RVAs during remote health checks.
+// Cross-process snapshot of the verified hook contract published by Service Hook
+// back to Loader as defense-in-depth for PID-scoped remote health checks.
 struct ResolvedProfileSnapshot {
     bool verified = false;
     std::uint32_t pid = 0;
@@ -57,7 +56,7 @@ struct ResolvedProfileSnapshot {
     std::size_t candidate_count_rva = 0;
 };
 
-// Pure validator for v1.0.0.23 / dynamic 8-byte `mov rcx, rsi; call rel32` call block.
+// Pure validator for v1.0.0.23 8-byte `mov rcx, rsi; call rel32` call block.
 // Returns true ONLY when the prefix matches AND the decoded call target differs
 // from the unpatched original `candidate_count` address.
 inline bool ValidatePagingCallBlockPatch(const unsigned char block[8],
@@ -85,10 +84,11 @@ inline bool MatchesPagingRelayPrologue(const unsigned char relay[9]) {
     return std::memcmp(relay, kPagingRelayPrologue.data(), kPagingRelayPrologue.size()) == 0;
 }
 
-// Select which profile contract Loader should trust for remote health checking:
+// Select which exact-version profile contract Loader should trust for health checks:
 // 1. Prefer Service's live verified snapshot when it matches `target_pid` and has valid RVA.
-// 2. Otherwise fall back to Loader's file-detected profile ONLY if it is an exact known version.
-// 3. Unknown builds without a live verified snapshot return false (never check guessed RVAs).
+// 2. Otherwise fall back to Loader's file-detected profile ONLY if it matches an exact supported
+//    version (`v1.1.1.12` or `v1.0.0.23`) for `target_pid`.
+// 3. Unsupported versions return false and are never health-checked or hooked.
 inline bool SelectHealthCheckContract(std::uint32_t target_pid,
                                       const ResolvedProfileSnapshot& service_snapshot,
                                       bool file_profile_known_exact,

@@ -58,6 +58,7 @@ private:
     std::mutex inject_mutex_;
     DWORD injected_pid_ = 0;
     DWORD unsupported_pid_ = 0;
+    DWORD profile_pid_ = 0;
     target::DoubaoProfile active_profile_{};
     bool profile_detected_ = false;
 

@@ -264,6 +264,12 @@ void ServiceManager::UnloadStaleClientHooks() {
 
 void ServiceManager::RefreshActiveProfile(DWORD pid) {
     if (!pid) {
+        active_profile_ = {};
+        profile_detected_ = false;
+        profile_pid_ = 0;
+        return;
+    }
+    if (pid == profile_pid_ && profile_detected_) {
         return;
     }
     const std::wstring exe_path = QueryProcessImagePath(pid);
@@ -271,6 +277,13 @@ void ServiceManager::RefreshActiveProfile(DWORD pid) {
     if (target::DetectProfileFromFile(exe_path, detected)) {
         active_profile_ = detected;
         profile_detected_ = true;
+        profile_pid_ = pid;
+    } else {
+        // Clear any stale profile from a previous ImeService PID on failure or
+        // when the new PID is an unsupported Doubao version.
+        active_profile_ = {};
+        profile_detected_ = false;
+        profile_pid_ = 0;
     }
 }
 
@@ -280,9 +293,11 @@ bool ServiceManager::ResolveHealthCheckContract(
     if (control_) {
         control_->ReadResolvedProfile(service_snap);
     }
+    const bool file_valid_for_pid =
+        profile_detected_ && profile_pid_ == pid && active_profile_.exact_known_version;
     target::ResolvedProfileSnapshot file_snap{};
-    if (profile_detected_) {
-        file_snap.verified = active_profile_.exact_known_version;
+    if (file_valid_for_pid) {
+        file_snap.verified = true;
         file_snap.pid = pid;
         file_snap.strategy = static_cast<std::int32_t>(active_profile_.strategy);
         file_snap.native_selection = active_profile_.native_selection;
@@ -290,23 +305,23 @@ bool ServiceManager::ResolveHealthCheckContract(
         file_snap.hook_site_rva = active_profile_.hook_site_rva;
         file_snap.candidate_count_rva = active_profile_.candidate_count_rva;
     }
-    return target::SelectHealthCheckContract(
-        pid, service_snap, profile_detected_ && active_profile_.exact_known_version, file_snap, out);
+    return target::SelectHealthCheckContract(pid, service_snap, file_valid_for_pid, file_snap, out);
 }
 
 bool ServiceManager::NativeSelectionSupported() {
     const DWORD pid = FindImeServicePid();
-    if (pid) {
-        if (!profile_detected_) {
-            RefreshActiveProfile(pid);
-        }
-        target::ResolvedProfileSnapshot contract{};
-        if (ResolveHealthCheckContract(pid, contract)) {
-            return contract.native_selection;
-        }
+    if (!pid) {
+        RefreshActiveProfile(0);
+        return false;
     }
-    return profile_detected_ && active_profile_.exact_known_version &&
-           active_profile_.native_selection;
+    if (pid != profile_pid_ || !profile_detected_) {
+        RefreshActiveProfile(pid);
+    }
+    target::ResolvedProfileSnapshot contract{};
+    if (ResolveHealthCheckContract(pid, contract)) {
+        return contract.native_selection;
+    }
+    return false;
 }
 
 DWORD ServiceManager::RecoverPollutedService() {
