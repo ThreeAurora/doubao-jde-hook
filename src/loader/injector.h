@@ -8,7 +8,6 @@
 #include <windows.h>
 
 #include <atomic>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -18,44 +17,54 @@ namespace doubao_table::loader {
 // foreground WH_GETMESSAGE client hooks, health watch thread, and clean unload.
 class ServiceManager {
 public:
-    ServiceManager(const std::wstring& app_dir, const std::wstring& dll_path,
-                   ipc::ControlOwner* control, common::FileLogger* logger);
+    ServiceManager(const std::wstring& dll_path, ipc::ControlOwner* control);
     ~ServiceManager();
 
     void SetLocalModule(HMODULE module) { local_module_ = module; }
 
-    static void TerminateStaleLoaders(common::FileLogger* logger);
+    struct ServiceInstance {
+        DWORD pid;
+        std::uint64_t creation_time;
+        DWORD error;
+    };
+    static void TerminateStaleLoaders();
+    static std::vector<ServiceInstance> EnumerateImeServices(DWORD& error);
     static DWORD FindImeServicePid();
 
-    void UnloadStaleClientHooks();
-    void EnsureServiceInjected();
     void EnsureClientHookForForeground();
-    void CheckInsertAlive();
     void RestartImeServiceForUnload();
 
     void StartBackgroundThreads();
     void StopBackgroundThreads();
 
-    bool NativeSelectionSupported();
+    bool NativeSelectionSupported() const {
+        return native_selection_supported_.load(std::memory_order_relaxed);
+    }
 
 private:
-    DWORD RecoverPollutedService();
-    void InjectIntoService(DWORD pid, DWORD session);
+    void UnloadStaleClientHooks();
+    void EnsureServiceInjected(DWORD pid);
+    DWORD RecoverPollutedService(std::uint64_t attempt_id);
+    void InjectIntoService(DWORD pid, std::uint64_t attempt_id);
+    bool CheckServiceIntegrity(DWORD pid, std::uint64_t attempt_id);
+    void ObserveInventory(DWORD selected);
+    void ReportStage(std::uint64_t attempt_id, DWORD pid, core::ServiceStage stage,
+                     std::uint64_t start, DWORD error = 0, std::uint64_t wait = core::kDiagNotRun,
+                     std::uint64_t exit = core::kDiagNa, std::uint64_t bytes = core::kDiagNa);
     void RefreshActiveProfile(DWORD pid);
-    bool ResolveHealthCheckContract(DWORD pid, target::ResolvedProfileSnapshot& out) const;
+    void UpdateNativeSelection(DWORD pid);
+    bool ResolveHealthCheckContract(DWORD pid, target::ResolvedProfileSnapshot& out,
+                                    unsigned* source = nullptr) const;
 
     static DWORD WINAPI WatchThreadProc(LPVOID param);
     static DWORD WINAPI SweepThreadProc(LPVOID param);
 
-    std::wstring app_dir_;
     std::wstring dll_path_;
     ipc::ControlOwner* control_ = nullptr;
-    common::FileLogger* logger_ = nullptr;
-    common::FileLogger stall_logger_;
-    common::FileLogger inject_logger_;
 
     HMODULE local_module_ = nullptr;
-    std::mutex inject_mutex_;
+    std::atomic<DWORD> service_pid_{0};
+    std::atomic<bool> native_selection_supported_{false};
     DWORD injected_pid_ = 0;
     DWORD unsupported_pid_ = 0;
     DWORD profile_pid_ = 0;
@@ -63,21 +72,26 @@ private:
     bool profile_detected_ = false;
 
     struct ClientThreadHook {
+        DWORD pid;
         DWORD tid;
         FILETIME creation_time;
         HHOOK hook;
     };
+    void RemoveClientRegistration(const ClientThreadHook& entry, unsigned source);
     std::vector<ClientThreadHook> client_hooks_;
 
     std::atomic<bool> stop_watch_{false};
     HANDLE watch_thread_ = nullptr;
+    HANDLE sweep_thread_ = nullptr;
 
-    // Stall detector state.
-    LONG prev_cache_ = 0;
-    ULONGLONG stale_since_ = 0;
-    ULONGLONG last_stall_note_ = 0;
-    LONG stale_raw_start_ = 0;
-    LONG inject_failures_ = 0;
+    std::vector<ServiceInstance> last_inventory_;
+    std::uint64_t inventory_version_ = 0;
+    std::uint64_t attempt_sequence_ = 0;
+    DWORD inventory_error_ = ERROR_SUCCESS;
+    DWORD last_registration_error_ = ERROR_SUCCESS;
+    DWORD last_registration_tid_ = 0;
+    DWORD last_health_pid_ = 0;
+    int last_health_status_ = -1;
 };
 
 }  // namespace doubao_table::loader

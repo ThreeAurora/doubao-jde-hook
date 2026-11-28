@@ -22,6 +22,7 @@ class UnifiedIndex {
 public:
     bool Load(const std::filesystem::path& path);
     bool loaded() const { return !data_.empty(); }
+    std::uint32_t size() const { return entry_count_; }
 
     std::vector<UnifiedEntry> Lookup(std::string_view base) const;
 

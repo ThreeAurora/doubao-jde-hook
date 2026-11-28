@@ -1,40 +1,50 @@
 #pragma once
 
 #ifdef _WIN32
-#include <windows.h>
-#endif
+#include "core/diag_event.h"
 
-#include <string>
+#include <windows.h>
+
+#include <initializer_list>
+#include <type_traits>
+
+namespace doubao_table::ipc {
+class ControlOwner;
+class ControlView;
+}
 
 namespace doubao_table::common {
 
-#ifdef _WIN32
-
-// Unified lightweight file logger replacing the 8 ad-hoc loggers from v6.1.
-// Supports live diag.flag polling (1s interval) and 4 MiB automatic rotation.
-class FileLogger {
+class DiagLastErrorGuard {
 public:
-    FileLogger() = default;
-
-    void Configure(const std::wstring& directory, const std::wstring& filename,
-                   bool require_diag_flag = true);
-
-    bool IsEnabled();
-    void Log(const char* component, const char* format, ...);
-    void LogAlways(const char* component, const char* format, ...);
-
+    DiagLastErrorGuard() noexcept : saved_(GetLastError()) {}
+    ~DiagLastErrorGuard() { SetLastError(saved_); }
 private:
-    void WriteFormatted(const char* component, const char* format, va_list args);
-    void RotateIfNeeded();
-
-    std::wstring log_path_;
-    std::wstring flag_path_;
-    bool require_flag_ = true;
-    bool cached_enabled_ = false;
-    DWORD last_flag_check_ms_ = 0;
-    unsigned int write_counter_ = 0;
+    DWORD saved_;
 };
 
-#endif
+using DiagFields = std::initializer_list<std::uint64_t>;
+
+template <typename T>
+constexpr std::uint64_t DiagCode(T value) noexcept {
+    static_assert(std::is_enum_v<T> || std::is_integral_v<T>);
+    return static_cast<std::uint64_t>(value);
+}
+
+std::uint64_t QueryQpcNow() noexcept;
+std::uint64_t QpcElapsedUs(std::uint64_t start, std::uint64_t end,
+                            std::uint64_t frequency) noexcept;
+std::uint64_t ProcessCreationTime() noexcept;
+std::uint64_t DiagWindowId(std::uint64_t window, std::uint64_t session) noexcept;
+
+void EmitDiagEvent(const ipc::ControlOwner* owner, core::DiagEventId id, core::DiagLevel level,
+                   DiagFields fields = {}, std::uint16_t flags = 0) noexcept;
+void EmitDiagEvent(const ipc::ControlView& view, core::DiagRole role, core::DiagEventId id,
+                   core::DiagLevel level, DiagFields fields = {}, std::uint16_t flags = 0) noexcept;
+void ObserveDiagView(const ipc::ControlView& view, core::DiagRole role) noexcept;
+void FlushLoaderDiagnostics(const ipc::ControlOwner& owner) noexcept;
+void BufferDiagEvent(core::DiagRole role, core::DiagEventId id, core::DiagLevel level,
+                     DiagFields fields = {}) noexcept;
 
 }  // namespace doubao_table::common
+#endif

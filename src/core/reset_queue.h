@@ -3,6 +3,7 @@
 #include "core/raw_buffer.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -14,6 +15,7 @@ struct ResetQueueEntry {
     std::int32_t seq;
     std::uint32_t pid;
     std::uint64_t hwnd;
+    std::uint64_t generation;
 };
 
 // Pure POD fixed-capacity queue safe for Win32 shared memory.
@@ -31,13 +33,14 @@ struct ResetQueueData {
 
 static_assert(std::is_trivially_copyable_v<ResetQueueEntry>);
 static_assert(std::is_trivially_copyable_v<ResetQueueData>);
+static_assert(sizeof(ResetQueueEntry) == 24 && offsetof(ResetQueueEntry, generation) == 16);
 
 inline void ResetQueueInit(ResetQueueData& q) {
     q.next_seq = 0;
     q.count = 0;
     q.head = 0;
     for (auto& e : q.entries) {
-        e = ResetQueueEntry{0, 0, 0};
+        e = ResetQueueEntry{};
     }
 }
 
@@ -76,11 +79,19 @@ inline void ResetQueueSanitizeAfterAbandon(ResetQueueData& q) {
     }
 }
 
+enum class ResetPushOutcome : std::uint8_t { Failed, New, Coalesced, Evicted, Stale };
+struct ResetPushResult {
+    std::int32_t seq = 0;
+    std::uint32_t depth = 0;
+    std::int32_t evicted_seq = 0;
+    ResetPushOutcome outcome = ResetPushOutcome::Failed;
+};
+
 // Push a reset event under external mutex protection.
-// Coalesces duplicate entries targeting the same (pid, hwnd) by refreshing seq
-// so a noisy target cannot evict other windows' resets. When all kCapacity
+// Coalesces each (pid, hwnd) to its latest generation. When all kCapacity
 // distinct slots are full, explicitly evicts the oldest entry.
-inline std::int32_t ResetQueuePush(ResetQueueData& q, std::uint32_t pid, std::uint64_t hwnd) {
+inline std::int32_t ResetQueuePush(ResetQueueData& q, std::uint32_t pid, std::uint64_t hwnd,
+                                   std::uint64_t generation = 0, ResetPushResult* result = nullptr) {
     if (q.head >= ResetQueueData::kCapacity || q.count > ResetQueueData::kCapacity) {
         ResetQueueSanitizeAfterAbandon(q);
     }
@@ -89,54 +100,76 @@ inline std::int32_t ResetQueuePush(ResetQueueData& q, std::uint32_t pid, std::ui
     // Coalesce if an entry for the exact same (pid, hwnd) is already queued.
     for (std::uint32_t i = 0; i < q.count; ++i) {
         const std::uint32_t idx = (q.head + i) % ResetQueueData::kCapacity;
-        if (q.entries[idx].pid == pid && q.entries[idx].hwnd == hwnd) {
-            q.entries[idx].seq = seq;
+        auto& entry = q.entries[idx];
+        if (entry.pid == pid && entry.hwnd == hwnd) {
+            if (generation >= entry.generation) {
+                entry.generation = generation;
+                entry.seq = seq;
+                if (result) *result = {seq, q.count, 0, ResetPushOutcome::Coalesced};
+            } else if (result) {
+                *result = {0, q.count, 0, ResetPushOutcome::Stale};
+            }
             return seq;
         }
     }
 
+    std::int32_t evicted_seq = 0;
     if (q.count == ResetQueueData::kCapacity) {
         // Explicit FIFO overflow policy: evict the oldest entry.
+        evicted_seq = q.entries[q.head].seq;
         q.head = (q.head + 1) % ResetQueueData::kCapacity;
         --q.count;
     }
     const std::uint32_t tail = (q.head + q.count) % ResetQueueData::kCapacity;
-    q.entries[tail] = ResetQueueEntry{seq, pid, hwnd};
+    q.entries[tail] = ResetQueueEntry{seq, pid, hwnd, generation};
     ++q.count;
+    if (result) *result = {seq, q.count, evicted_seq,
+                           evicted_seq ? ResetPushOutcome::Evicted : ResetPushOutcome::New};
     return seq;
 }
 
-// Drain all queued events with seq > cursor_seq under external mutex protection.
-// Copies events to a local vector and empties the queue so the mutex can be
-// released immediately before any RawBuffer / PublishRaw / logging work.
-inline std::vector<ExternalResetEvent> ResetQueueDrain(ResetQueueData& q,
+struct FixedResetBatch {
+    std::array<ExternalResetEvent, ResetQueueData::kCapacity> events{};
+    std::size_t count = 0;
+
+    const ExternalResetEvent* begin() const { return events.data(); }
+    const ExternalResetEvent* end() const { return events.data() + count; }
+};
+
+// Drain under external mutex protection. RawBuffer work runs after unlocking.
+inline FixedResetBatch ResetQueueDrainFixed(ResetQueueData& q,
                                                        std::int32_t& cursor_seq) {
     if (q.head >= ResetQueueData::kCapacity || q.count > ResetQueueData::kCapacity) {
         ResetQueueSanitizeAfterAbandon(q);
     }
-    std::vector<ExternalResetEvent> out;
+    FixedResetBatch out;
     if (q.count == 0) {
         return out;
     }
-    out.reserve(q.count);
     for (std::uint32_t i = 0; i < q.count; ++i) {
         const auto& e = q.entries[(q.head + i) % ResetQueueData::kCapacity];
         if (e.seq > cursor_seq) {
-            out.push_back(ExternalResetEvent{e.seq, e.pid, e.hwnd});
+            out.events[out.count++] = {e.seq, e.pid, e.hwnd, e.generation};
         }
     }
     // Coalesced entries may have a refreshed seq out of slot order; sort by seq
     // so downstream consumers always see strictly monotonic sequence numbers.
-    std::sort(out.begin(), out.end(),
+    std::sort(out.events.begin(), out.events.begin() + out.count,
               [](const ExternalResetEvent& a, const ExternalResetEvent& b) {
                   return a.seq < b.seq;
               });
-    if (!out.empty()) {
-        cursor_seq = out.back().seq;
+    if (out.count) {
+        cursor_seq = out.events[out.count - 1].seq;
     }
     q.head = 0;
     q.count = 0;
     return out;
+}
+
+inline std::vector<ExternalResetEvent> ResetQueueDrain(ResetQueueData& q,
+                                                       std::int32_t& cursor_seq) {
+    const auto batch = ResetQueueDrainFixed(q, cursor_seq);
+    return {batch.begin(), batch.end()};
 }
 
 }  // namespace doubao_table::core

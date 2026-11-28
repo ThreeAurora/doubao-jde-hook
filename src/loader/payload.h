@@ -13,6 +13,10 @@ struct PayloadPaths {
     std::wstring table_path;
     std::wstring aux_path;
     std::wstring scheme_path;
+    unsigned source = 0;
+    unsigned extracted = 0;
+    unsigned reused = 0;
+    DWORD error = ERROR_SUCCESS;
 };
 
 // Prefer side-by-side DoubaoTableHook.dll next to the executable; otherwise
@@ -20,9 +24,6 @@ struct PayloadPaths {
 // to %LOCALAPPDATA%\DoubaoTableHook\<exe_mtime>\.
 bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
                     PayloadPaths& out);
-
-// Mirror diag.flag into payload_dir when diagnostics are enabled in app_dir.
-void PropagateDiagFlag(const std::wstring& app_dir, const std::wstring& payload_dir);
 
 }  // namespace doubao_table::loader
 #endif

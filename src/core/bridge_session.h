@@ -16,6 +16,10 @@ struct BridgeSession {
 
 // Pure action plan produced by calibrating session state against Doubao's real
 // composition string (from original RpcPipe_GetCompTextUtf8).
+enum class BridgeSyncReason : std::uint8_t {
+    EmptyTarget, EmptyActual, GenerationChanged, Delta, Backspace, TargetChanged, Drift
+};
+
 struct BridgeSyncDecision {
     // True ONLY when actual Doubao composition is non-empty and must be
     // cancelled via VK_ESCAPE before replaying `letters_to_send`.
@@ -23,6 +27,7 @@ struct BridgeSyncDecision {
     bool cancel_existing = false;
     std::string letters_to_send;
     bool needs_raw_display = false;
+    BridgeSyncReason reason = BridgeSyncReason::EmptyTarget;
 };
 
 // Strip display-only separators (' and whitespace) and lowercase ASCII A-Z.

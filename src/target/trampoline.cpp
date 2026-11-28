@@ -72,11 +72,17 @@ void* AllocateRelayNear(const unsigned char* near_address, DWORD& error) {
 
 DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
                      const std::array<unsigned char, 5>& original_bytes,
-                     DetourCallback callback, const unsigned char*& installed_relay) {
+                     DetourCallback callback, const unsigned char*& installed_relay,
+                     PatchInstallStage* observation) {
+    const auto note = [observation](PatchInstallStage stage) {
+        if (observation) *observation = stage;
+    };
+    note(PatchInstallStage::OriginalBytes);
     if (!HasOriginalBytes(site, original_bytes)) {
         return ERROR_INVALID_DATA;
     }
 
+    note(PatchInstallStage::Allocation);
     DWORD error = ERROR_SUCCESS;
     void* relay = AllocateRelayNear(site + original_bytes.size(), error);
     if (!relay) {
@@ -155,6 +161,7 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
     std::memcpy(relay, code.data(), code.size());
 
     DWORD old_relay_prot = 0;
+    note(PatchInstallStage::RelayProtection);
     if (!VirtualProtect(relay, code.size(), PAGE_EXECUTE_READ, &old_relay_prot)) {
         error = GetLastError();
         VirtualFree(relay, 0, MEM_RELEASE);
@@ -163,6 +170,7 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
     FlushInstructionCache(GetCurrentProcess(), relay, code.size());
 
     DWORD old_site_prot = 0;
+    note(PatchInstallStage::SiteProtection);
     if (!VirtualProtect(site, original_bytes.size(), PAGE_EXECUTE_READWRITE, &old_site_prot)) {
         error = GetLastError();
         VirtualFree(relay, 0, MEM_RELEASE);
@@ -170,9 +178,11 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
     }
 
     error = ERROR_SUCCESS;
+    note(PatchInstallStage::PinModule);
     if (!PinHookModule(pin_module)) {
         error = GetLastError();
     } else if (std::memcmp(site, original_bytes.data(), original_bytes.size()) != 0) {
+        note(PatchInstallStage::CompareOriginal);
         error = ERROR_INVALID_DATA;
     } else {
         const auto displacement = static_cast<std::int32_t>(
@@ -190,13 +200,19 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
         return error;
     }
     FlushInstructionCache(GetCurrentProcess(), site, original_bytes.size());
+    note(PatchInstallStage::Installed);
     installed_relay = static_cast<const unsigned char*>(relay);
     return ERROR_SUCCESS;
 }
 
 DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
                              std::size_t call_offset, const unsigned char* original_target,
-                             CountCallback callback, const unsigned char*& installed_relay) {
+                             CountCallback callback, const unsigned char*& installed_relay,
+                     PatchInstallStage* observation) {
+    const auto note = [observation](PatchInstallStage stage) {
+        if (observation) *observation = stage;
+    };
+    note(PatchInstallStage::OriginalBytes);
     if (call_offset != 3) {
         return ERROR_INVALID_DATA;
     }
@@ -209,6 +225,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
         return ERROR_INVALID_DATA;
     }
 
+    note(PatchInstallStage::Allocation);
     DWORD error = ERROR_SUCCESS;
     void* page = AllocateRelayNear(return_address, error);
     if (!page) {
@@ -226,6 +243,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
     std::memcpy(page, relay, sizeof(relay));
 
     DWORD unused = 0;
+    note(PatchInstallStage::RelayProtection);
     if (!VirtualProtect(page, sizeof(relay), PAGE_EXECUTE_READ, &unused)) {
         error = GetLastError();
         VirtualFree(page, 0, MEM_RELEASE);
@@ -239,6 +257,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
     std::memcpy(replacement.data() + call_offset + 1, &displacement, sizeof(displacement));
 
     DWORD old_prot = 0;
+    note(PatchInstallStage::SiteProtection);
     if (!VirtualProtect(block, replacement.size(), PAGE_EXECUTE_READWRITE, &old_prot)) {
         error = GetLastError();
         VirtualFree(page, 0, MEM_RELEASE);
@@ -246,9 +265,11 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
     }
 
     error = ERROR_SUCCESS;
+    note(PatchInstallStage::PinModule);
     if (!PinHookModule(pin_module)) {
         error = GetLastError();
     } else {
+        note(PatchInstallStage::CompareOriginal);
         LONG64 expected = 0;
         LONG64 desired = 0;
         std::memcpy(&expected, original.data(), sizeof(expected));
@@ -265,6 +286,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
         return error;
     }
     FlushInstructionCache(GetCurrentProcess(), block, replacement.size());
+    note(PatchInstallStage::Installed);
     installed_relay = static_cast<const unsigned char*>(page);
     return ERROR_SUCCESS;
 }

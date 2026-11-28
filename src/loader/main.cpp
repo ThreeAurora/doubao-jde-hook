@@ -2,6 +2,7 @@
 #include "common/win_util.h"
 #include "core/scheme.h"
 #include "ipc/control_block.h"
+#include "loader/diag_collector.h"
 #include "loader/injector.h"
 #include "loader/keyboard.h"
 #include "loader/payload.h"
@@ -39,6 +40,39 @@ bool IsAdministrator() {
     return admin != FALSE;
 }
 
+struct TokenIdentity {
+    DWORD integrity = 0;
+    DWORD elevated = 0;
+};
+
+TokenIdentity ReadTokenIdentity() {
+    TokenIdentity identity;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return identity;
+    DWORD size = 0;
+    TOKEN_ELEVATION elevation{};
+    if (GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size)) {
+        identity.elevated = elevation.TokenIsElevated;
+    }
+    alignas(void*) unsigned char buffer[256]{};
+    if (GetTokenInformation(token, TokenIntegrityLevel, buffer, sizeof(buffer), &size)) {
+        const auto* label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(buffer);
+        const auto count = *GetSidSubAuthorityCount(label->Label.Sid);
+        if (count) identity.integrity = *GetSidSubAuthority(label->Label.Sid, count - 1);
+    }
+    CloseHandle(token);
+    return identity;
+}
+
+DWORD ReadOsBuild() {
+    using VersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    const auto module = GetModuleHandleW(L"ntdll.dll");
+    const auto query = reinterpret_cast<VersionFn>(GetProcAddress(module, "RtlGetVersion"));
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof(version);
+    return query && query(&version) == 0 ? version.dwBuildNumber : 0;
+}
+
 }  // namespace
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
@@ -55,38 +89,65 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     }
 
     const std::wstring app_dir = common::ModuleDirectoryOf(nullptr);
-    common::FileLogger logger;
-    logger.Configure(app_dir, L"doubao-table-diag.log", true);
-    logger.Log("loader", "start app_dir=%ls", app_dir.c_str());
-
-    loader::ServiceManager::TerminateStaleLoaders(&logger);
+    using core::DiagEventId;
+    using core::DiagLevel;
+    using common::EmitDiagEvent;
+    loader::ServiceManager::TerminateStaleLoaders();
 
     HANDLE tray_mutex = CreateMutexW(nullptr, FALSE, ipc::kTrayMutex);
-    if (!tray_mutex) {
-        return 1;
-    }
+    if (!tray_mutex) return 1;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(tray_mutex);
         return 0;
     }
 
-    loader::PayloadPaths payload;
-    if (!loader::ResolvePayload(app_dir, exe_path, payload)) {
-        MessageBoxW(nullptr, L"缺少内置挂接文件", L"豆包简单鹤", MB_ICONERROR);
-        CloseHandle(tray_mutex);
-        return 2;
-    }
-    loader::PropagateDiagFlag(app_dir, payload.payload_dir);
-
-    core::Scheme scheme = core::DefaultJdeScheme();
-    core::LoadSchemeOverridesFile(std::filesystem::path(payload.scheme_path), scheme);
-
     ipc::ControlOwner control;
     DWORD ctrl_err = ERROR_SUCCESS;
     if (!control.Start(ctrl_err)) {
-        logger.Log("loader", "control start failed err=%lu", ctrl_err);
+        const auto message = L"无法建立挂接共享内存，错误码 " + std::to_wstring(ctrl_err);
+        MessageBoxW(nullptr, message.c_str(), L"豆包简单鹤", MB_ICONERROR);
         CloseHandle(tray_mutex);
         return 4;
+    }
+
+    loader::DiagCollector diagnostics(control);
+    const bool diag_started = diagnostics.Start(app_dir);
+    common::FlushLoaderDiagnostics(control);
+    EmitDiagEvent(&control, DiagEventId::IpcOwnerStart, DiagLevel::Info,
+                  {control.reused_mapping(), control.security_mask(), ctrl_err,
+                   sizeof(ipc::ControlBlock), ipc::kProtocolVersion});
+    if (!diag_started) {
+        EmitDiagEvent(&control, DiagEventId::LoaderOperation, DiagLevel::Error,
+                      {8, 0, diagnostics.LastWriteError()});
+    }
+    const auto finish = [&](int result) {
+        control.SetInsertEnabled(false);
+        control.StopExternalDiagnostics();
+        EmitDiagEvent(&control, DiagEventId::SessionEnd, DiagLevel::Info,
+                      {common::DiagCode(result)});
+        diagnostics.Stop();
+        CloseHandle(tray_mutex);
+        return result;
+    };
+
+    loader::PayloadPaths payload;
+    const bool resolved = loader::ResolvePayload(app_dir, exe_path, payload);
+    EmitDiagEvent(&control, DiagEventId::PayloadResolve,
+                  resolved ? DiagLevel::Info : DiagLevel::Error,
+                  {payload.source, payload.error, payload.extracted, payload.reused});
+    core::Scheme scheme = core::DefaultJdeScheme();
+    const bool scheme_loaded = resolved &&
+        core::LoadSchemeOverridesFile(std::filesystem::path(payload.scheme_path), scheme);
+    diagnostics.SetSessionPaths(app_dir, payload.payload_dir, payload.scheme_path);
+    const auto token = ReadTokenIdentity();
+    DWORD windows_session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &windows_session);
+    EmitDiagEvent(&control, DiagEventId::SessionStart, resolved ? DiagLevel::Info : DiagLevel::Error,
+                  {core::kDiagBuild, payload.source, token.integrity, token.elevated,
+                   windows_session, scheme_loaded, ReadOsBuild(), !app_dir.empty()});
+    if (!resolved) {
+        MessageBoxW(nullptr, L"缺少内置挂接文件", L"豆包简单鹤", MB_ICONERROR);
+        return finish(2);
     }
 
     const bool single_char = loader::ReadSetting(L"SingleChar", 0) != 0;
@@ -97,36 +158,31 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     control.SetInsertEnabled(!disabled);
     control.SetAliasEnabled(!scheme.pair_aliases.empty());
     control.SetFullPinyinBridge(bridge);
-
-    if (loader::IsAutoStartEnabled()) {
-        loader::SetAutoStart(exe_path, true);
-    }
+    const unsigned feature_mask = (!disabled ? 1 : 0) | (single_char ? 2 : 0) |
+                                  (!scheme.pair_aliases.empty() ? 4 : 0) | (bridge ? 8 : 0);
+    EmitDiagEvent(&control, DiagEventId::SettingsEffective, DiagLevel::Info, {feature_mask, 0});
 
     HMODULE local_module = LoadLibraryW(payload.dll_path.c_str());
     if (!local_module) {
-        logger.Log("loader", "LoadLibraryW failed err=%lu", GetLastError());
-        CloseHandle(tray_mutex);
-        return 1;
+        EmitDiagEvent(&control, DiagEventId::LoaderOperation, DiagLevel::Error,
+                      {2, 0, GetLastError()});
+        return finish(1);
     }
 
-    loader::ServiceManager service(app_dir, payload.dll_path, &control, &logger);
-    service.SetLocalModule(local_module);
+    int exit_code;
+    {
+        loader::ServiceManager service(payload.dll_path, &control);
+        service.SetLocalModule(local_module);
+        loader::KeyboardProcessor keyboard(scheme, std::filesystem::path(payload.table_path),
+                                           &control, &service);
+        loader::TrayApp tray(exe_path, &control, &service, &keyboard, diagnostics);
+        exit_code = tray.Run(instance);
 
-    loader::KeyboardProcessor keyboard(scheme, std::filesystem::path(payload.table_path), &control,
-                                       &service, &logger);
-    if (!keyboard.InstallHook()) {
-        logger.Log("loader", "SetWindowsHookExW WH_KEYBOARD_LL failed err=%lu", GetLastError());
+        control.SetInsertEnabled(false);
+        service.RestartImeServiceForUnload();
     }
-
-    loader::TrayApp tray(exe_path, &control, &service, &keyboard);
-    const int exit_code = tray.Run(instance);
-
-    control.SetInsertEnabled(false);
-    keyboard.UninstallHook();
-    service.RestartImeServiceForUnload();
     FreeLibrary(local_module);
-    CloseHandle(tray_mutex);
-    return exit_code;
+    return finish(exit_code);
 }
 #else
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {

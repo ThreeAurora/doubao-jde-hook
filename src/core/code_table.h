@@ -26,6 +26,7 @@ public:
     bool Load(const std::filesystem::path& path);
     bool LoadFromStream(std::istream& input);
     bool ReloadIfChanged(const std::filesystem::path& path);
+    bool NeedsReload(const std::filesystem::path& path) const;
 
     bool loaded() const { return loaded_; }
     std::size_t size() const { return entries_.size(); }

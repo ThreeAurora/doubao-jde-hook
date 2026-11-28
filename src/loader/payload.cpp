@@ -24,29 +24,35 @@ bool FileHasSize(const std::wstring& path, ULONGLONG expected) {
     return size == expected;
 }
 
-bool ExtractResource(int id, const std::wstring& path) {
+bool ExtractResource(int id, const std::wstring& path, unsigned bit, PayloadPaths& out) {
     HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
     if (!resource) {
+        out.error = GetLastError();
         return false;
     }
     const DWORD size = SizeofResource(nullptr, resource);
     HGLOBAL loaded = LoadResource(nullptr, resource);
     const void* data = loaded ? LockResource(loaded) : nullptr;
     if (!data || size == 0) {
+        out.error = ERROR_RESOURCE_DATA_NOT_FOUND;
         return false;
     }
     if (FileHasSize(path, size)) {
+        out.reused |= bit;
         return true;
     }
     HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
+        out.error = GetLastError();
         return false;
     }
     DWORD written = 0;
     const BOOL ok = WriteFile(file, data, size, &written, nullptr);
+    out.error = ok ? (written == size ? ERROR_SUCCESS : ERROR_WRITE_FAULT) : GetLastError();
     CloseHandle(file);
-    return ok && written == size;
+    if (!out.error) out.extracted |= bit;
+    return out.error == ERROR_SUCCESS;
 }
 
 }  // namespace
@@ -55,6 +61,7 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
                     PayloadPaths& out) {
     const std::wstring external_dll = app_dir + L"\\DoubaoTableHook.dll";
     if (FileExists(external_dll)) {
+        out.source = 1;
         out.payload_dir = app_dir;
         out.dll_path = external_dll;
         out.table_path = app_dir + L"\\code_table.txt";
@@ -63,9 +70,11 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
         return true;
     }
 
+    out.source = 2;
     wchar_t local_app_data[MAX_PATH];
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) {
+        out.error = length ? ERROR_INSUFFICIENT_BUFFER : GetLastError();
         return false;
     }
     const std::wstring root = std::wstring(local_app_data) + L"\\DoubaoTableHook";
@@ -87,24 +96,9 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
     out.scheme_path = FileExists(app_dir + L"\\scheme.ini") ? (app_dir + L"\\scheme.ini")
                                                             : (payload + L"\\scheme.ini");
 
-    return ExtractResource(kResourceHookDll, out.dll_path) &&
-           ExtractResource(kResourceCodeTable, out.table_path) &&
-           ExtractResource(kResourceAux, out.aux_path);
-}
-
-void PropagateDiagFlag(const std::wstring& app_dir, const std::wstring& payload_dir) {
-    if (app_dir == payload_dir) {
-        return;
-    }
-    if (!FileExists(app_dir + L"\\diag.flag")) {
-        return;
-    }
-    const std::wstring target = payload_dir + L"\\diag.flag";
-    HANDLE flag = CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (flag != INVALID_HANDLE_VALUE) {
-        CloseHandle(flag);
-    }
+    return ExtractResource(kResourceHookDll, out.dll_path, 1, out) &&
+           ExtractResource(kResourceCodeTable, out.table_path, 2, out) &&
+           ExtractResource(kResourceAux, out.aux_path, 4, out);
 }
 
 }  // namespace doubao_table::loader

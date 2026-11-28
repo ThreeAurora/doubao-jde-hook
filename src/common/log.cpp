@@ -1,105 +1,152 @@
 #include "common/log.h"
 
 #ifdef _WIN32
+#include "ipc/control_block.h"
 
-#include <cstdarg>
-#include <cstdio>
-#include <cstring>
+#include <algorithm>
 
 namespace doubao_table::common {
+namespace {
 
-void FileLogger::Configure(const std::wstring& directory, const std::wstring& filename,
-                           bool require_diag_flag) {
-    if (directory.empty() || filename.empty()) {
-        log_path_.clear();
-        flag_path_.clear();
-        cached_enabled_ = false;
-        return;
-    }
-    const bool has_sep = directory.back() == L'\\' || directory.back() == L'/';
-    const std::wstring base = has_sep ? directory : (directory + L"\\");
-    log_path_ = base + filename;
-    flag_path_ = base + L"diag.flag";
-    require_flag_ = require_diag_flag;
-    last_flag_check_ms_ = 0;
-    cached_enabled_ = !require_flag_ ||
-                      GetFileAttributesW(flag_path_.c_str()) != INVALID_FILE_ATTRIBUTES;
+core::DiagSlots<32> g_pending{};
+alignas(8) volatile LONG64 g_sequence = 0;
+alignas(8) volatile LONG64 g_creation_time = 0;
+alignas(8) volatile LONG64 g_view_state[3]{};
+volatile LONG g_reported_drops = 0;
+std::uint32_t g_flush_cursor = 0;
+
+core::DiagEvent MakeEvent(core::DiagRole role, core::DiagEventId id, core::DiagLevel level,
+                          DiagFields fields, std::uint16_t flags) noexcept {
+    core::DiagEvent event{};
+    event.qpc_ticks = QueryQpcNow();
+    event.producer_seq = InterlockedIncrement64(&g_sequence);
+    event.process_creation_time = ipc::ReadLong64(g_creation_time);
+    event.pid = GetCurrentProcessId();
+    event.tid = GetCurrentThreadId();
+    event.event_id = id;
+    event.role = role;
+    event.level = level;
+    event.flags = flags;
+    const auto count = (std::min)(fields.size(), std::size(event.args));
+    std::copy_n(fields.begin(), count, event.args);
+    std::fill(event.args + count, std::end(event.args), core::kDiagNa);
+    return event;
 }
 
-bool FileLogger::IsEnabled() {
-    if (log_path_.empty()) {
-        return false;
-    }
-    if (!require_flag_) {
-        return true;
-    }
-    const DWORD now = GetTickCount();
-    if (now - last_flag_check_ms_ >= 1000) {
-        last_flag_check_ms_ = now;
-        cached_enabled_ = GetFileAttributesW(flag_path_.c_str()) != INVALID_FILE_ATTRIBUTES;
-    }
-    return cached_enabled_;
-}
-
-void FileLogger::RotateIfNeeded() {
-    if ((write_counter_++ % 256) != 0) {
-        return;
-    }
-    WIN32_FILE_ATTRIBUTE_DATA attrs{};
-    if (GetFileAttributesExW(log_path_.c_str(), GetFileExInfoStandard, &attrs) &&
-        attrs.nFileSizeHigh == 0 && attrs.nFileSizeLow > 4u * 1024u * 1024u) {
-        MoveFileExW(log_path_.c_str(), (log_path_ + L".1").c_str(), MOVEFILE_REPLACE_EXISTING);
-    }
-}
-
-void FileLogger::WriteFormatted(const char* component, const char* format, va_list args) {
-    if (log_path_.empty()) {
-        return;
-    }
-    RotateIfNeeded();
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
-    char line[1024];
-    int used = std::snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu %lu] %s: ",
-                             now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
-                             now.wMilliseconds, GetCurrentProcessId(), GetCurrentThreadId(),
-                             component ? component : "-");
-    if (used < 0 || used >= static_cast<int>(sizeof(line))) {
-        return;
-    }
-    std::vsnprintf(line + used, sizeof(line) - static_cast<std::size_t>(used), format, args);
-    const std::size_t length = std::strlen(line);
-    HANDLE file = CreateFileW(log_path_.c_str(), FILE_APPEND_DATA,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file != INVALID_HANDLE_VALUE) {
-        DWORD written = 0;
-        WriteFile(file, line, static_cast<DWORD>(length), &written, nullptr);
-        WriteFile(file, "\r\n", 2, &written, nullptr);
-        CloseHandle(file);
+template <class Endpoint>
+void FlushPending(const Endpoint& endpoint) noexcept {
+    const auto first = core::diag_atomic::FetchAdd(g_flush_cursor, 8);
+    unsigned flushed = 0;
+    // Bound both the scan and the number of shared pool submissions.
+    for (unsigned offset = 0; offset < 8 && flushed < 2; ++offset) {
+        auto& slot = g_pending.slots[(first + offset) % 32];
+        core::DiagEvent event;
+        if (g_pending.TryPop(slot, event)) {
+            event.flags |= core::kDiagFlagDeferred;
+            if (!event.process_creation_time) event.process_creation_time = ipc::ReadLong64(g_creation_time);
+            endpoint.TryEmitDiag(event);
+            ++flushed;
+        }
     }
 }
 
-void FileLogger::Log(const char* component, const char* format, ...) {
-    if (!IsEnabled()) {
-        return;
-    }
-    va_list args;
-    va_start(args, format);
-    WriteFormatted(component, format, args);
-    va_end(args);
+}  // namespace
+
+std::uint64_t QueryQpcNow() noexcept {
+    DiagLastErrorGuard guard;
+    return ipc::IpcClockNow();
 }
 
-void FileLogger::LogAlways(const char* component, const char* format, ...) {
-    if (log_path_.empty()) {
-        return;
+std::uint64_t QpcElapsedUs(std::uint64_t start, std::uint64_t end,
+                            std::uint64_t frequency) noexcept {
+    if (!frequency || end < start) return 0;
+    const auto delta = end - start;
+    return (delta / frequency) * 1000000 + (delta % frequency) * 1000000 / frequency;
+}
+
+std::uint64_t ProcessCreationTime() noexcept {
+    DiagLastErrorGuard guard;
+    const auto cached = static_cast<std::uint64_t>(ipc::ReadLong64(g_creation_time));
+    if (cached) return cached;
+    FILETIME birth{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &birth, &exit, &kernel, &user)) return 0;
+    const auto value = (static_cast<std::uint64_t>(birth.dwHighDateTime) << 32) | birth.dwLowDateTime;
+    InterlockedExchange64(&g_creation_time, static_cast<LONG64>(value));
+    return value;
+}
+
+std::uint64_t DiagWindowId(std::uint64_t window, std::uint64_t session) noexcept {
+    if (!window) return 0;
+    auto value = window ^ session;
+    value = (value ^ (value >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return value ^ (value >> 31);
+}
+
+void BufferDiagEvent(core::DiagRole role, core::DiagEventId id, core::DiagLevel level,
+                     DiagFields fields) noexcept {
+    DiagLastErrorGuard guard;
+    g_pending.TryPush(MakeEvent(role, id, level, fields, 0));
+}
+
+void EmitDiagEvent(const ipc::ControlOwner* owner, core::DiagEventId id, core::DiagLevel level,
+                   DiagFields fields, std::uint16_t flags) noexcept {
+    DiagLastErrorGuard guard;
+    if (owner && *owner) {
+        if (level != core::DiagLevel::Trace || owner->TraceEnabled()) {
+            owner->TryEmitDiag(MakeEvent(core::DiagRole::Loader, id, level, fields, flags));
+        }
+    } else if (level != core::DiagLevel::Trace) {
+        g_pending.TryPush(MakeEvent(core::DiagRole::Loader, id, level, fields, flags));
     }
-    va_list args;
-    va_start(args, format);
-    WriteFormatted(component, format, args);
-    va_end(args);
+}
+
+void EmitDiagEvent(const ipc::ControlView& view, core::DiagRole role, core::DiagEventId id,
+                   core::DiagLevel level, DiagFields fields, std::uint16_t flags) noexcept {
+    DiagLastErrorGuard guard;
+    if (view) {
+        if (level != core::DiagLevel::Trace || view.trace_enabled()) {
+            view.TryEmitDiag(MakeEvent(role, id, level, fields, flags));
+        }
+    } else if (level <= core::DiagLevel::Warn) {
+        g_pending.TryPush(MakeEvent(role, id, level, fields, flags));
+    }
+}
+
+void ObserveDiagView(const ipc::ControlView& view, core::DiagRole role) noexcept {
+    DiagLastErrorGuard guard;
+    if (view) ProcessCreationTime();
+    const auto& result = view.view_result();
+    const auto stage = DiagCode(result.stage);
+    const auto key = static_cast<LONG64>(1 + stage + (std::uint64_t{result.error} << 8) +
+                                         ((view.session_id() & 0xffffff) << 40));
+    auto& old = g_view_state[static_cast<unsigned>(role)];
+    if (ipc::ReadLong64(old) != key && InterlockedExchange64(&old, key) != key) {
+        EmitDiagEvent(view, role, core::DiagEventId::IpcViewResult,
+                      stage ? core::DiagLevel::Warn : core::DiagLevel::Info,
+                      {stage, result.error, result.wait, DiagCode(result.version),
+                       sizeof(ipc::ControlBlock), static_cast<bool>(view), view.CanPushReset()});
+    }
+    if (view.TakeDiagFlush()) {
+        const auto previous = static_cast<std::uint32_t>(ipc::ReadLong(g_reported_drops));
+        const auto drops = g_pending.Drops();
+        LONG delta = 0;
+        if (drops != previous && InterlockedCompareExchange(
+                &g_reported_drops, static_cast<LONG>(drops), static_cast<LONG>(previous)) ==
+                static_cast<LONG>(previous)) {
+            delta = static_cast<LONG>(drops - previous);
+        }
+        view.NoteDiagCoverage(role, delta);
+        FlushPending(view);
+    }
+}
+
+void FlushLoaderDiagnostics(const ipc::ControlOwner& owner) noexcept {
+    DiagLastErrorGuard guard;
+    ProcessCreationTime();
+    for (unsigned pass = 0; pass < 16; ++pass) FlushPending(owner);
+    InterlockedAdd(&owner.state()->diag_drop_local, static_cast<LONG>(g_pending.Drops()));
 }
 
 }  // namespace doubao_table::common
-
 #endif

@@ -6,6 +6,7 @@
 
 #ifdef _WIN32
 
+#include "common/log.h"
 #include "common/win_util.h"
 #include "core/alias_rule.h"
 #include "core/bridge_session.h"
@@ -30,6 +31,30 @@
 
 namespace doubao_table::client {
 namespace {
+
+using core::DiagEventId;
+using core::DiagLevel;
+using core::ProbeResultCode;
+using common::DiagCode;
+constexpr auto kFlight = core::kDiagFlagFlightOnly;
+
+void Emit(const ipc::ControlView& view, DiagEventId id, DiagLevel level,
+          common::DiagFields items = {}, std::uint16_t flags = 0) {
+    common::EmitDiagEvent(view, core::DiagRole::Client, id, level, items, flags);
+}
+
+alignas(8) volatile LONG64 g_seen_session = 0;
+alignas(8) volatile LONG64 g_reset_request = 0;
+
+void ObserveClientView(const ipc::ControlView& view) {
+    common::ObserveDiagView(view, core::DiagRole::Client);
+    if (!view) return;
+    const auto session = static_cast<LONG64>(view.session_id());
+    if (ipc::ReadLong64(g_seen_session) != session &&
+        InterlockedExchange64(&g_seen_session, session) != session) {
+        Emit(view, DiagEventId::ClientSeen, DiagLevel::Info, {common::ProcessCreationTime()});
+    }
+}
 
 using KeyDownFn = int(__cdecl*)(const char*, int, unsigned long long, const char*);
 using KeyUpFn = int(__cdecl*)(const char*, int);
@@ -57,16 +82,11 @@ std::mutex g_bridge_mutex;
 std::unordered_map<std::string, core::BridgeSession> g_sessions;
 thread_local bool tl_in_bridge_sync = false;
 
-// Saved owner (pid, root HWND) of the currently active composition so that
-// active -> inactive transitions always target the original composition owner
-// even if mouse focus has already moved to another window.
-struct CompositionOwner {
-    bool active = false;
-    DWORD pid = 0;
-    HWND hwnd = nullptr;
-};
-std::mutex g_comp_owner_mutex;
-CompositionOwner g_comp_owner{};
+// A host's GUI threads can observe different TSF documents.
+thread_local core::CompositionTracker g_comp_owner;
+thread_local bool tl_probing_composition = false;
+thread_local std::uint64_t tl_observed_session = 0;
+thread_local unsigned tl_last_message_class = 0;
 
 std::once_flag g_scheme_once;
 core::Scheme g_scheme = core::DefaultJdeScheme();
@@ -120,47 +140,85 @@ std::string ReadRealComposition(const char* pipe) {
     return std::string(buf, clamped);
 }
 
-bool TsfCompositionActive() {
-    bool active = false;
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool uninit = SUCCEEDED(init);
-    if (SUCCEEDED(init) || init == RPC_E_CHANGED_MODE) {
-        ITfThreadMgr* thread_manager = nullptr;
-        if (SUCCEEDED(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
-                                       IID_ITfThreadMgr,
-                                       reinterpret_cast<void**>(&thread_manager))) &&
-            thread_manager) {
-            ITfDocumentMgr* doc_manager = nullptr;
-            if (SUCCEEDED(thread_manager->GetFocus(&doc_manager)) && doc_manager) {
-                ITfContext* context = nullptr;
-                if (SUCCEEDED(doc_manager->GetTop(&context)) && context) {
-                    ITfContextOwnerCompositionServices* services = nullptr;
-                    if (SUCCEEDED(context->QueryInterface(
-                            IID_ITfContextOwnerCompositionServices,
-                            reinterpret_cast<void**>(&services))) &&
-                        services) {
-                        IEnumITfCompositionView* views = nullptr;
-                        if (SUCCEEDED(services->EnumCompositions(&views)) && views) {
-                            ITfCompositionView* view = nullptr;
-                            active = views->Next(1, &view, nullptr) == S_OK && view != nullptr;
-                            if (view) {
-                                view->Release();
-                            }
-                            views->Release();
-                        }
-                        services->Release();
-                    }
-                    context->Release();
-                }
-                doc_manager->Release();
-            }
-            thread_manager->Release();
-        }
-        if (uninit) {
-            CoUninitialize();
+using core::CompositionProbeState;
+
+template <typename Interface>
+struct ComPtr {
+    Interface* ptr = nullptr;
+
+    ~ComPtr() {
+        if (ptr) {
+            ptr->Release();
         }
     }
-    return active;
+    Interface* operator->() const { return ptr; }
+};
+
+struct CompositionProbeDetails {
+    CompositionProbeState state = CompositionProbeState::Unknown;
+    HRESULT hresult = E_FAIL;
+    unsigned stage = 0;
+};
+
+CompositionProbeDetails ProbeTsfComposition() {
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(init)) return {CompositionProbeState::Unknown, init, 1};
+    struct Apartment {
+        ~Apartment() { CoUninitialize(); }
+    } apartment;
+
+    ComPtr<ITfThreadMgr> thread_manager;
+    const HRESULT create = CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_ITfThreadMgr,
+                                           reinterpret_cast<void**>(&thread_manager.ptr));
+    if (FAILED(create) || !thread_manager.ptr) return {CompositionProbeState::Unknown, create, 2};
+    ComPtr<ITfDocumentMgr> document;
+    const HRESULT focus = thread_manager->GetFocus(&document.ptr);
+    if (FAILED(focus) || !document.ptr) return {CompositionProbeState::Unknown, focus, 3};
+    ComPtr<ITfContext> context;
+    const HRESULT top = document->GetTop(&context.ptr);
+    if (FAILED(top) || !context.ptr) return {CompositionProbeState::Unknown, top, 4};
+    ComPtr<ITfContextOwnerCompositionServices> services;
+    const HRESULT query = context->QueryInterface(IID_ITfContextOwnerCompositionServices,
+                                                   reinterpret_cast<void**>(&services.ptr));
+    if (FAILED(query) || !services.ptr) return {CompositionProbeState::Unknown, query, 5};
+    ComPtr<IEnumITfCompositionView> views;
+    const HRESULT enumerate = services->EnumCompositions(&views.ptr);
+    if (FAILED(enumerate) || !views.ptr) return {CompositionProbeState::Unknown, enumerate, 6};
+    ComPtr<ITfCompositionView> view;
+    ULONG fetched = 0;
+    const HRESULT next = views->Next(1, &view.ptr, &fetched);
+    if (next == S_OK && fetched == 1 && view.ptr) return {CompositionProbeState::Active, next, 0};
+    if (next == S_FALSE && fetched == 0 && !view.ptr) {
+        return {CompositionProbeState::Inactive, next, 0};
+    }
+    return {CompositionProbeState::Unknown, next, 7};
+}
+
+struct ImmProbe {
+    CompositionProbeState state = CompositionProbeState::Unknown;
+    bool queried = false;
+    LONG bytes = 0;
+};
+
+ImmProbe ProbeImmComposition(HWND focus) {
+    const HIMC context = focus ? ImmGetContext(focus) : nullptr;
+    if (!context) return {};
+    const LONG bytes = ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0);
+    ImmReleaseContext(focus, context);
+    const auto result = bytes > 0 ? CompositionProbeState::Active :
+        (bytes == 0 ? CompositionProbeState::Inactive : CompositionProbeState::Unknown);
+    return {result, true, bytes};
+}
+
+ProbeResultCode ProbeCode(CompositionProbeState state) {
+    if (state == CompositionProbeState::Active) return ProbeResultCode::Active;
+    if (state == CompositionProbeState::Inactive) return ProbeResultCode::Inactive;
+    return ProbeResultCode::Unknown;
+}
+
+std::uint64_t WindowId(HWND window) {
+    return reinterpret_cast<std::uintptr_t>(window);
 }
 
 void WriteRawCompDisplay(const std::string& raw, char* comp, int comp_capacity,
@@ -198,11 +256,13 @@ int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* curso
         return real_len;
     }
     ipc::ControlView control;
+    ObserveClientView(control);
     if (!control || !output || capacity <= 0) {
         return real_len;
     }
 
     std::string display_raw;
+    unsigned source = 0;
     if (control.full_pinyin_bridge()) {
         // In bridge mode, extend per-pipe session isolation to display echo:
         // only show the raw buffer bound to this pipe and current generation.
@@ -213,10 +273,12 @@ int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* curso
             if (it != g_sessions.end() && it->second.active &&
                 it->second.generation == current_gen && !it->second.raw.empty()) {
                 display_raw = it->second.raw;
+                source = 2;
             }
         }
     } else if (control.alias_enabled()) {
         display_raw = control.raw_keys();
+        if (!display_raw.empty()) source = 1;
     }
 
     if (!display_raw.empty()) {
@@ -227,8 +289,14 @@ int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* curso
         if (cursor) {
             *cursor = length;
         }
+        Emit(control, DiagEventId::BridgeEcho, DiagLevel::Trace,
+             {DiagCode(real_len), DiagCode(length), DiagCode(capacity), source,
+              control.composition_generation()});
         return length;
     }
+    Emit(control, DiagEventId::BridgeEcho, DiagLevel::Trace,
+         {DiagCode(real_len), DiagCode(real_len), DiagCode(capacity), 0,
+          control.composition_generation()});
     return real_len;
 }
 
@@ -249,8 +317,8 @@ int __cdecl HookKeyUp(const char* pipe, int key) {
 // 5. Updates session state and raw display echo only while active.
 int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long timestamp,
                               const char* process, int arg5, int arg6, int arg7, int arg8,
-                              unsigned char arg9, std::uint64_t generation,
-                              const std::string& raw, const std::string& target_letters,
+                              unsigned char arg9, const ipc::ControlView& control,
+                              std::uint64_t generation, const std::string& raw, const std::string& target_letters,
                               char* commit, int commit_capacity, int* commit_length,
                               char* comp, int comp_capacity, int* comp_length, int* cursor) {
     std::lock_guard<std::mutex> lock(g_bridge_mutex);
@@ -266,7 +334,10 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
     const core::BridgeSyncDecision decision = core::PlanBridgeSync(
         session, generation, actual_comp, target_letters, key == VK_BACK);
 
+    const auto previous_length = session.sent.size();
+    const bool generation_changed = session.active && session.generation != generation;
     const auto key_event = g_orig_key_event.load();
+    unsigned replayed = 0;
     int result = 1;
     if (decision.cancel_existing) {
         char private_commit[0x400]{};
@@ -293,6 +364,7 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
                 continue;
             }
             const int vk = static_cast<int>(ch - 'a' + 'A');
+            ++replayed;
             result = key_event(pipe, vk, timestamp, process, arg5, arg6, arg7, arg8, arg9,
                                commit, commit_capacity, commit_length, comp, comp_capacity,
                                comp_length, cursor);
@@ -303,6 +375,16 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
     if (decision.needs_raw_display) {
         WriteRawCompDisplay(raw, comp, comp_capacity, comp_length, cursor);
     }
+    const bool full_replay = !target_letters.empty() && replayed == target_letters.size();
+    const unsigned actions = (decision.cancel_existing ? 1u : 0u) |
+        (generation_changed ? 2u : 0u) | (key == VK_BACK ? 4u : 0u) |
+        (decision.needs_raw_display ? 8u : 0u) | (full_replay ? 16u : 0u) |
+        (decision.reason == core::BridgeSyncReason::EmptyActual ? 32u : 0u) |
+        (decision.reason == core::BridgeSyncReason::Drift ? 64u : 0u);
+    Emit(control, DiagEventId::BridgeSync,
+         (actions & (1u | 2u | 4u | 16u)) ? DiagLevel::Info : DiagLevel::Trace,
+         {generation, actual_comp.size(), target_letters.size(), previous_length, actions,
+          replayed, DiagCode(result), DiagCode(decision.reason)}, kFlight);
     return result;
 }
 
@@ -312,6 +394,7 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                          int* commit_length, char* comp, int comp_capacity,
                          int* comp_length, int* cursor) {
     ipc::ControlView control;
+    ObserveClientView(control);
     if (control && control.insert_enabled() && control.full_pinyin_bridge()) {
         const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
         const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
@@ -320,22 +403,36 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
 
         if ((IsLetterKey(key) && !shift && !caps && !ctrl_alt) || key == VK_BACK) {
             EnsureSchemeLoaded();
-            const std::string raw = control.raw_keys();
-            const auto generation = static_cast<std::uint64_t>(control.composition_generation());
+            const auto snapshot = control.ReadRawSnapshot();
+            const auto& raw = snapshot.text;
+            const auto status = snapshot.status;
+            const auto generation = snapshot.generation;
+            const bool busy = status >= core::IpcReadStatus::BusyExhausted;
+            thread_local bool previous_busy = false;
+            if (busy != previous_busy) {
+                Emit(control, DiagEventId::IpcReadResult, busy ? DiagLevel::Warn : DiagLevel::Info,
+                     {0, DiagCode(status), snapshot.attempts, DiagCode(snapshot.version), raw.size(),
+                      DiagCode(snapshot.seq)});
+                previous_busy = busy;
+            }
             if (!raw.empty()) {
                 const auto expansion = core::ExpandForFullPinyin(
                     raw, g_aliases, g_scheme.aux_enabled, g_scheme.aux_base_len);
                 if (!expansion.letters.empty()) {
+                    Emit(control, DiagEventId::BridgeKeyResult, DiagLevel::Trace,
+                         {1, raw.size(), generation, DiagCode(status)});
                     return SyncFullPinyinComposition(
-                        pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, generation,
+                        pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, control, generation,
                         raw, expansion.letters, commit, commit_capacity, commit_length, comp,
                         comp_capacity, comp_length, cursor);
                 }
             } else if (key == VK_BACK) {
+                Emit(control, DiagEventId::BridgeKeyResult, DiagLevel::Info,
+                     {2, 0, generation, DiagCode(status)}, kFlight);
                 // Backspace emptied raw keys: cancel active Doubao composition if non-empty,
                 // never backspace past an empty composition.
                 return SyncFullPinyinComposition(
-                    pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, generation,
+                    pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, control, generation,
                     std::string(), std::string(), commit, commit_capacity, commit_length, comp,
                     comp_capacity, comp_length, cursor);
             }
@@ -346,6 +443,8 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                                key == VK_OEM_7 || key == VK_SHIFT || key == VK_LSHIFT ||
                                key == VK_RSHIFT;
         if (ends_comp) {
+            Emit(control, DiagEventId::BridgeSessionReset, DiagLevel::Info,
+                 {control.composition_generation(), 1}, kFlight);
             // Let original RPC finish committing/cancelling FIRST, then clear session.
             struct SessionResetGuard {
                 const char* p;
@@ -433,17 +532,56 @@ bool FindKeyImports(HMODULE core_mod, HMODULE rpc_mod, std::array<ImportHook, 4>
     return false;
 }
 
-bool ReplaceImport(const ImportHook& hook, void* expected, void* replacement) {
+enum class ImportStage : unsigned { Installed, BytesChanged, Protect, CompareExchange, RestoreProtect };
+
+bool ReplaceImport(const ImportHook& hook, void* expected, void* replacement,
+                   ImportStage* stage = nullptr, DWORD* last_error = nullptr) {
     DWORD protection = 0;
     auto* slot_address = const_cast<void**>(hook.slot);
-    if (*hook.slot != expected ||
-        !VirtualProtect(slot_address, sizeof(void*), PAGE_READWRITE, &protection)) {
+    if (*hook.slot != expected) {
+        if (stage) *stage = ImportStage::BytesChanged;
+        return false;
+    }
+    if (!VirtualProtect(slot_address, sizeof(void*), PAGE_READWRITE, &protection)) {
+        if (last_error) *last_error = GetLastError();
+        if (stage) *stage = ImportStage::Protect;
         return false;
     }
     void* current = InterlockedCompareExchangePointer(hook.slot, replacement, expected);
     DWORD unused = 0;
-    VirtualProtect(slot_address, sizeof(void*), protection, &unused);
+    const BOOL restored = VirtualProtect(slot_address, sizeof(void*), protection, &unused);
+    if (!restored && last_error) *last_error = GetLastError();
+    if (stage) {
+        *stage = current != expected ? ImportStage::CompareExchange :
+            (restored ? ImportStage::Installed : ImportStage::RestoreProtect);
+    }
     return current == expected;
+}
+
+struct DetachImport {
+    std::atomic<void* volatile*> slot{nullptr};
+    std::atomic<void*> original{nullptr};
+    std::atomic<void*> replacement{nullptr};
+};
+
+// Explicit DLL unload needs to restore the four already-known slots under
+// the loader lock. Publish only the state needed for that operation.
+std::array<DetachImport, 4> g_detach_imports;
+std::atomic<HMODULE> g_detach_core{nullptr};
+std::atomic<std::uint64_t> g_detach_identity{0};
+
+alignas(8) volatile LONG64 g_interface_state = 0;
+
+void NoteInterface(unsigned modules, unsigned present, unsigned patched, unsigned stage,
+                   unsigned slot, unsigned rollback, DWORD error, bool previously_installed) {
+    const auto key = static_cast<LONG64>(1 + modules + (present << 2) + (patched << 6) +
+        (stage << 10) + (slot << 14) + (static_cast<std::uint64_t>(error) << 24));
+    if (ipc::ReadLong64(g_interface_state) == key ||
+        InterlockedExchange64(&g_interface_state, key) == key) return;
+    common::BufferDiagEvent(core::DiagRole::Client, DiagEventId::ClientInterfaceState,
+                            (previously_installed || stage > 2) ? DiagLevel::Warn : DiagLevel::Info,
+                            {modules, present, patched, stage, slot, rollback, error,
+                             previously_installed});
 }
 
 }  // namespace
@@ -456,56 +594,123 @@ HMODULE SelfModule() {
     return g_self_module;
 }
 
-void PublishCompositionState() {
-    if (tl_in_bridge_sync) {
-        // Do not re-enter g_bridge_mutex or emit spurious external resets while
-        // SyncFullPinyinComposition is performing an internal Esc/replay.
+void PublishCompositionState(unsigned message_class) {
+    if (tl_in_bridge_sync || tl_probing_composition) return;
+    struct ProbeGuard {
+        ProbeGuard() { tl_probing_composition = true; }
+        ~ProbeGuard() { tl_probing_composition = false; }
+    } probing;
+    const auto start = common::QueryQpcNow();
+    ipc::ControlView control;
+    ObserveClientView(control);
+    if (!control) return;
+    thread_local auto previous_state = CompositionProbeState::Unknown;
+    thread_local bool have_previous = false;
+    thread_local unsigned previous_stage = 0;
+    if (tl_observed_session != control.session_id()) {
+        g_comp_owner = {};
+        tl_observed_session = control.session_id();
+        have_previous = false;
+    }
+    if (message_class == 1) control.MarkClientKeyMessage();
+    const auto context = control.ReadCompositionContext();
+    const HWND focus = GetFocus();
+    const auto tsf = ProbeTsfComposition();
+    const bool run_imm = tsf.state != CompositionProbeState::Active;
+    const auto imm = run_imm ? ProbeImmComposition(focus) : ImmProbe{};
+    const auto state = core::MergeCompositionProbes(tsf.state, imm.state);
+    const auto window = common::DiagWindowId(context.window_id, control.session_id());
+    const bool changed = !have_previous || previous_state != state;
+    const bool stage_changed = !have_previous || tsf.stage != previous_stage;
+    if (changed || stage_changed || control.trace_enabled()) {
+        Emit(control, DiagEventId::CompositionProbe,
+             changed || stage_changed ? (state == CompositionProbeState::Unknown ?
+             DiagLevel::Warn : DiagLevel::Info) : DiagLevel::Trace,
+             {DiagCode(ProbeCode(tsf.state)), DiagCode(tsf.hresult), tsf.stage,
+              DiagCode(run_imm ? ProbeCode(imm.state) : ProbeResultCode::NotRun),
+              imm.queried ? DiagCode(imm.bytes) : DiagCode(INT64_MIN),
+              DiagCode(ProbeCode(state)), window, context.generation}, kFlight);
+    }
+    const auto old = previous_state;
+    previous_state = state;
+    previous_stage = tsf.stage;
+    have_previous = true;
+    const auto elapsed = common::QpcElapsedUs(start, common::QueryQpcNow(), control.qpc_frequency());
+    if (tl_last_message_class != message_class || elapsed > 15000 || control.trace_enabled()) {
+        tl_last_message_class = message_class;
+        Emit(control, DiagEventId::ClientMessage, DiagLevel::Info, {message_class, 1, elapsed}, kFlight);
+    }
+
+    if (state == CompositionProbeState::Unknown) {
+        if (changed) {
+            Emit(control, DiagEventId::CompositionTransition, DiagLevel::Info,
+                 {DiagCode(ProbeCode(old)), DiagCode(ProbeCode(state)), window, context.generation,
+                  0, 0}, kFlight);
+        }
         return;
     }
-    const HWND focus = GetFocus();
-    bool active = TsfCompositionActive();
-    if (!active && focus) {
-        const HIMC ctx = ImmGetContext(focus);
-        if (ctx) {
-            active = ImmGetCompositionStringW(ctx, GCS_COMPSTR, nullptr, 0) > 0;
-            ImmReleaseContext(focus, ctx);
+    const HWND foreground = GetForegroundWindow();
+    const bool owns_foreground = context.pid == GetCurrentProcessId() &&
+        context.tid == GetCurrentThreadId() && context.window_id == WindowId(foreground) &&
+        context.generation == control.composition_generation();
+    if (state == CompositionProbeState::Active) {
+        const bool publish = owns_foreground && (!focus || GetAncestor(focus, GA_ROOT) == foreground);
+        if (publish) {
+            g_comp_owner.Observe(state, context);
+            control.SetCompositionActive(true, context.generation);
         }
+        if (changed) {
+            Emit(control, DiagEventId::CompositionTransition, DiagLevel::Info,
+                 {DiagCode(ProbeCode(old)), DiagCode(ProbeCode(state)), window, context.generation,
+                  publish ? context.pid : 0, publish}, kFlight);
+        }
+        return;
     }
 
-    HWND owner_hwnd = focus ? GetAncestor(focus, GA_ROOT) : nullptr;
-    if (!owner_hwnd) {
-        owner_hwnd = GetForegroundWindow();
+    const auto ended = g_comp_owner.Observe(state, {});
+    const bool publish = owns_foreground && (!ended.generation || ended.generation == context.generation);
+    if (publish) control.SetCompositionActive(false, context.generation);
+    if (changed || ended.generation) {
+        Emit(control, DiagEventId::CompositionTransition, DiagLevel::Info,
+             {DiagCode(ProbeCode(old)), DiagCode(ProbeCode(state)), window, context.generation,
+              ended.pid, publish}, kFlight);
     }
-
-    CompositionOwner prev_owner{};
-    {
-        std::lock_guard<std::mutex> lock(g_comp_owner_mutex);
-        prev_owner = g_comp_owner;
-        if (active) {
-            g_comp_owner.active = true;
-            g_comp_owner.pid = GetCurrentProcessId();
-            if (owner_hwnd) {
-                g_comp_owner.hwnd = owner_hwnd;
+    if (ended.generation) {
+        const auto id = DiagCode(InterlockedIncrement64(&g_reset_request));
+        const auto owner = common::DiagWindowId(ended.window_id, control.session_id());
+        Emit(control, DiagEventId::ResetRequest, DiagLevel::Info,
+             {id, ended.pid, owner, ended.generation, context.pid, control.CanPushReset()}, kFlight);
+        const auto result = control.RequestExternalReset(ended.pid, ended.window_id, ended.generation);
+        if (result.wait == WAIT_ABANDONED) {
+            Emit(control, DiagEventId::ResetRepair, DiagLevel::Warn,
+                 {result.wait, result.count_before, result.count_after, result.head_before,
+                  result.head_after});
+        }
+        const bool queued = result.push.seq != 0;
+        const auto level = queued ? DiagLevel::Info : DiagLevel::Warn;
+        Emit(control, DiagEventId::ResetPush, level,
+             {id, DiagCode(result.push.seq), result.wait, result.error,
+              common::QpcElapsedUs(0, result.waited_ticks, control.qpc_frequency()),
+              DiagCode(result.push.outcome), result.push.depth, DiagCode(result.push.evicted_seq)},
+             queued ? kFlight : 0);
+        Emit(control, DiagEventId::CompositionResetLink, level,
+             {ended.generation, DiagCode(result.push.seq), owner, ended.pid, result.wait,
+              result.error, id}, kFlight);
+        unsigned erased = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_bridge_mutex);
+            for (auto it = g_sessions.begin(); it != g_sessions.end();) {
+                if (it->second.generation == ended.generation) {
+                    it = g_sessions.erase(it);
+                    ++erased;
+                } else {
+                    ++it;
+                }
             }
-        } else {
-            g_comp_owner.active = false;
-            g_comp_owner.pid = 0;
-            g_comp_owner.hwnd = nullptr;
         }
-    }
-
-    if (!active) {
-        InvalidateAllSessions();
-    }
-    ipc::ControlView control;
-    if (control) {
-        control.SetCompositionActive(active);
-        // Emit an external reset using the SAVED composition owner (pid, root HWND)
-        // captured while the composition was active, never the post-switch foreground.
-        if (prev_owner.active && !active && prev_owner.pid != 0) {
-            control.RequestExternalReset(
-                prev_owner.pid,
-                static_cast<LONG64>(reinterpret_cast<std::uintptr_t>(prev_owner.hwnd)));
+        if (erased) {
+            Emit(control, DiagEventId::BridgeSessionReset, DiagLevel::Info,
+                 {ended.generation, 2, erased}, kFlight);
         }
     }
 }
@@ -523,15 +728,27 @@ void EnsureClientHook() {
         })) {
         return;
     }
+    const bool previously_installed = g_client_installed;
     g_client_installed = false;
     if (!core_mod) {
+        NoteInterface(0, 0, 0, 1, 0, 0, 0, previously_installed);
         return;
     }
     auto hooks = g_client_hooks;
     // DLL detach runs under the loader lock. Resolve exports outside our install lock.
     lock.unlock();
     HMODULE rpc_mod = GetModuleHandleW(L"doubaoime-rpc-new.dll");
-    if (!rpc_mod || !FindKeyImports(core_mod, rpc_mod, hooks)) {
+    if (!rpc_mod) {
+        NoteInterface(1, 0, 0, 1, 0, 0, GetLastError(), previously_installed);
+        return;
+    }
+    const bool all_present = FindKeyImports(core_mod, rpc_mod, hooks);
+    unsigned present = 0;
+    for (unsigned i = 0; i < hooks.size(); ++i) {
+        if (hooks[i].slot && hooks[i].original) present |= 1u << i;
+    }
+    if (!all_present) {
+        NoteInterface(3, present, 0, 2, 0, 0, 0, previously_installed);
         return;
     }
     lock.lock();
@@ -544,35 +761,64 @@ void EnsureClientHook() {
     g_orig_key_event = reinterpret_cast<KeyEventFn>(g_client_hooks[2].original);
     g_orig_get_comp = reinterpret_cast<GetCompFn>(g_client_hooks[3].original);
 
+    for (std::size_t i = 0; i < g_client_hooks.size(); ++i) {
+        g_detach_imports[i].original.store(g_client_hooks[i].original, std::memory_order_relaxed);
+        g_detach_imports[i].replacement.store(g_client_hooks[i].replacement, std::memory_order_relaxed);
+        g_detach_imports[i].slot.store(g_client_hooks[i].slot, std::memory_order_release);
+    }
+    g_detach_identity.store(g_hooked_core_identity, std::memory_order_relaxed);
+    g_detach_core.store(core_mod, std::memory_order_release);
+
     std::array<bool, 4> changed{};
+    unsigned patched = 0;
     for (std::size_t i = 0; i < g_client_hooks.size(); ++i) {
         const auto& hook = g_client_hooks[i];
-        changed[i] = ReplaceImport(hook, hook.original, hook.replacement);
+        ImportStage stage{};
+        DWORD error = ERROR_SUCCESS;
+        changed[i] = ReplaceImport(hook, hook.original, hook.replacement, &stage, &error);
         if (!changed[i] && *hook.slot != hook.replacement) {
+            const auto failed = static_cast<unsigned>(i);
+            unsigned rollback = 0;
             while (i != 0) {
                 const auto& prev = g_client_hooks[--i];
-                if (changed[i]) {
-                    ReplaceImport(prev, prev.replacement, prev.original);
+                if (changed[i] && ReplaceImport(prev, prev.replacement, prev.original)) {
+                    rollback |= 1u << i;
                 }
             }
+            NoteInterface(3, present, patched, 3u + static_cast<unsigned>(stage),
+                          failed, rollback, error, previously_installed);
             return;
+        }
+        patched |= 1u << i;
+        if (stage == ImportStage::RestoreProtect) {
+            NoteInterface(3, present, patched, 3u + static_cast<unsigned>(stage),
+                          static_cast<unsigned>(i), 0, error, previously_installed);
         }
     }
     g_client_installed = true;
+    NoteInterface(3, present, patched, 0, 0, 0, 0, false);
 }
 
 void UninstallClientHook() {
-    InvalidateAllSessions();
-    HMODULE core_mod = GetModuleHandleW(L"tsf-oime-core.dll");
-    std::lock_guard<std::mutex> lock(g_install_mutex);
-    g_client_installed = false;
-    if (!core_mod || core_mod != g_hooked_core ||
-        CoreImageIdentity(core_mod) != g_hooked_core_identity) {
-        return;
+    common::DiagLastErrorGuard guard;
+    const auto expected = g_detach_core.load(std::memory_order_acquire);
+    if (!expected) return;
+    const auto module = GetModuleHandleW(L"tsf-oime-core.dll");
+    const bool same = module && module == expected &&
+        CoreImageIdentity(module) == g_detach_identity.load(std::memory_order_relaxed);
+    unsigned restored = 0;
+    if (same) {
+        for (unsigned i = 0; i < g_detach_imports.size(); ++i) {
+            const auto slot = g_detach_imports[i].slot.load(std::memory_order_acquire);
+            if (!slot) continue;
+            const auto original = g_detach_imports[i].original.load(std::memory_order_relaxed);
+            const auto replacement = g_detach_imports[i].replacement.load(std::memory_order_relaxed);
+            const ImportHook hook{nullptr, replacement, original, slot};
+            if (ReplaceImport(hook, hook.replacement, original)) restored |= 1u << i;
+        }
     }
-    for (const auto& hook : g_client_hooks) {
-        ReplaceImport(hook, hook.replacement, hook.original);
-    }
+    common::BufferDiagEvent(core::DiagRole::Client, DiagEventId::ClientUninstall, DiagLevel::Info,
+                            {same, restored, 15u & ~restored, 0, GetCurrentProcessId()});
 }
 
 }  // namespace doubao_table::client

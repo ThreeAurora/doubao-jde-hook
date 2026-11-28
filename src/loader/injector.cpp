@@ -3,10 +3,34 @@
 #ifdef _WIN64
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <cstdint>
 
 namespace doubao_table::loader {
 namespace {
+
+using core::DiagEventId;
+using core::DiagLevel;
+using core::ServiceStage;
+using common::DiagCode;
+using common::EmitDiagEvent;
+constexpr auto kFlight = core::kDiagFlagFlightOnly;
+
+std::uint64_t FiletimeValue(FILETIME value) {
+    return (static_cast<std::uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+}
+
+std::uint64_t QueryCreationTime(DWORD pid, DWORD& error) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) {
+        error = GetLastError();
+        return 0;
+    }
+    FILETIME birth{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(process, &birth, &exit, &kernel, &user)) error = GetLastError();
+    CloseHandle(process);
+    return FiletimeValue(birth);
+}
 
 std::wstring QueryProcessImagePath(DWORD pid) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -99,21 +123,24 @@ bool InspectServiceHookState(DWORD pid, const std::wstring& expected_dll, bool& 
 
 }  // namespace
 
-ServiceManager::ServiceManager(const std::wstring& app_dir, const std::wstring& dll_path,
-                               ipc::ControlOwner* control, common::FileLogger* logger)
-    : app_dir_(app_dir), dll_path_(dll_path), control_(control), logger_(logger) {
-    stall_logger_.Configure(app_dir_, L"insert-stall.log", false);
-    inject_logger_.Configure(app_dir_, L"inject.log", false);
-}
+ServiceManager::ServiceManager(const std::wstring& dll_path, ipc::ControlOwner* control)
+    : dll_path_(dll_path), control_(control) {}
 
 ServiceManager::~ServiceManager() {
     StopBackgroundThreads();
-    for (const auto& entry : client_hooks_) {
-        UnhookWindowsHookEx(entry.hook);
-    }
+    for (const auto& entry : client_hooks_) RemoveClientRegistration(entry, 2);
 }
 
-void ServiceManager::TerminateStaleLoaders(common::FileLogger* logger) {
+void ServiceManager::RemoveClientRegistration(const ClientThreadHook& entry, unsigned source) {
+    const BOOL removed = UnhookWindowsHookEx(entry.hook);
+    const DWORD error = removed ? ERROR_SUCCESS : GetLastError();
+    EmitDiagEvent(control_, DiagEventId::ClientUninstall,
+                  removed ? DiagLevel::Info : DiagLevel::Warn,
+                  {core::kDiagNotRun, core::kDiagNotRun, core::kDiagNotRun, source,
+                   entry.pid, entry.tid, removed != FALSE, error}, removed ? kFlight : 0);
+}
+
+void ServiceManager::TerminateStaleLoaders() {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) {
         return;
@@ -130,11 +157,17 @@ void ServiceManager::TerminateStaleLoaders(common::FileLogger* logger) {
             }
             HANDLE proc = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
             if (proc) {
-                TerminateProcess(proc, 0);
+                const BOOL terminated = TerminateProcess(proc, 0);
+                const DWORD error = terminated ? ERROR_SUCCESS : GetLastError();
                 CloseHandle(proc);
-                if (logger) {
-                    logger->Log("loader", "terminated stale loader pid=%lu", entry.th32ProcessID);
-                }
+                EmitDiagEvent(nullptr, DiagEventId::LoaderOperation,
+                              terminated ? DiagLevel::Info : DiagLevel::Warn,
+                              {1, terminated != FALSE, error, core::kDiagNotRun,
+                               core::kDiagNa, entry.th32ProcessID});
+            } else {
+                EmitDiagEvent(nullptr, DiagEventId::LoaderOperation, DiagLevel::Warn,
+                              {1, 0, GetLastError(), core::kDiagNotRun,
+                               core::kDiagNa, entry.th32ProcessID});
             }
         } while (Process32NextW(snapshot, &entry));
     }
@@ -192,6 +225,89 @@ DWORD ServiceManager::FindImeServicePid() {
     }
     CloseHandle(snapshot);
     return found;
+}
+
+std::vector<ServiceManager::ServiceInstance> ServiceManager::EnumerateImeServices(DWORD& error) {
+    error = ERROR_SUCCESS;
+    std::vector<ServiceInstance> services;
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) {
+        error = GetLastError();
+        return services;
+    }
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+        return services;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szExeFile, L"ImeService.exe") != 0) continue;
+            DWORD instance_session = 0;
+            if (!ProcessIdToSessionId(entry.th32ProcessID, &instance_session)) {
+                error = GetLastError();
+                continue;
+            }
+            if (instance_session != session) continue;
+            DWORD instance_error = ERROR_SUCCESS;
+            const auto started = QueryCreationTime(entry.th32ProcessID, instance_error);
+            services.push_back({entry.th32ProcessID, started, instance_error});
+        } while (Process32NextW(snapshot, &entry));
+        const auto result = GetLastError();
+        if (result != ERROR_NO_MORE_FILES) error = result;
+    } else {
+        error = GetLastError();
+    }
+    CloseHandle(snapshot);
+    std::sort(services.begin(), services.end(), [](const auto& left, const auto& right) {
+        return left.pid < right.pid;
+    });
+    return services;
+}
+
+void ServiceManager::ObserveInventory(DWORD selected) {
+    DWORD error = ERROR_SUCCESS;
+    auto instances = EnumerateImeServices(error);
+    const auto selected_instance = std::find_if(instances.begin(), instances.end(),
+        [selected](const ServiceInstance& instance) { return instance.pid == selected; });
+    const auto selected_birth = selected_instance == instances.end() ? 0 :
+                                selected_instance->creation_time;
+    auto& state = *control_->state();
+    const auto old_pid = static_cast<DWORD>(ipc::ReadLong(state.selected_service_pid));
+    const auto old_birth = static_cast<std::uint64_t>(ipc::ReadLong64(state.selected_service_creation));
+    InterlockedIncrement(&state.service_inventory_version);
+    InterlockedExchange64(&state.selected_service_creation, static_cast<LONG64>(selected_birth));
+    InterlockedExchange(&state.selected_service_pid, static_cast<LONG>(selected));
+    InterlockedExchange(&state.service_inventory_count, error ? -1 : static_cast<LONG>(instances.size()));
+    InterlockedIncrement(&state.service_inventory_version);
+    const bool changed = !inventory_version_ || error != inventory_error_ || old_pid != selected ||
+        !std::equal(instances.begin(), instances.end(), last_inventory_.begin(), last_inventory_.end(),
+                    [](const auto& a, const auto& b) {
+                        return a.pid == b.pid && a.creation_time == b.creation_time && a.error == b.error;
+                    });
+    if (!changed) return;
+    ++inventory_version_;
+    inventory_error_ = error;
+    EmitDiagEvent(control_, DiagEventId::ServiceInventory, error ? DiagLevel::Warn : DiagLevel::Info,
+                  {instances.size(), core::kDiagNa, core::kDiagNa, error, selected, inventory_version_});
+    for (const auto& instance : instances) {
+        EmitDiagEvent(control_, DiagEventId::ServiceInventory,
+                      instance.error ? DiagLevel::Warn : DiagLevel::Info,
+                      {instances.size(), instance.pid, instance.creation_time, instance.error,
+                       selected, inventory_version_});
+    }
+    if (old_pid != selected || old_birth != selected_birth) {
+        EmitDiagEvent(control_, DiagEventId::ServiceInstanceChange, DiagLevel::Info,
+                      {old_pid, selected, selected_birth, inventory_version_});
+        if (old_pid == selected && old_birth && selected_birth) {
+            injected_pid_ = 0;
+            unsupported_pid_ = 0;
+            profile_detected_ = false;
+        }
+    }
+    last_inventory_ = std::move(instances);
 }
 
 void ServiceManager::UnloadStaleClientHooks() {
@@ -259,15 +375,19 @@ void ServiceManager::UnloadStaleClientHooks() {
                 HANDLE thread =
                     CreateRemoteThread(proc, nullptr, 0, remote_free, hook_base, 0, nullptr);
                 if (thread) {
-                    WaitForSingleObject(thread, 2000);
+                    const auto start = common::QueryQpcNow();
+                    const DWORD wait = WaitForSingleObject(thread, 2000);
+                    const DWORD error = wait == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
                     CloseHandle(thread);
-                    if (logger_) {
-                        logger_->Log("injector", "unloaded stale client hook pid=%lu", pid);
-                    }
+                    EmitDiagEvent(control_, DiagEventId::LoaderOperation,
+                                  wait == WAIT_OBJECT_0 ? DiagLevel::Info : DiagLevel::Warn,
+                                  {3, wait == WAIT_OBJECT_0, error, wait,
+                                   common::QpcElapsedUs(start, common::QueryQpcNow(),
+                                                        control_->qpc_frequency()), pid});
                 }
             }
             CloseHandle(proc);
-        } while (Process32NextW(processes, &entry));
+        } while (!stop_watch_.load(std::memory_order_relaxed) && Process32NextW(processes, &entry));
     }
     CloseHandle(processes);
 }
@@ -298,7 +418,7 @@ void ServiceManager::RefreshActiveProfile(DWORD pid) {
 }
 
 bool ServiceManager::ResolveHealthCheckContract(
-    DWORD pid, target::ResolvedProfileSnapshot& out) const {
+    DWORD pid, target::ResolvedProfileSnapshot& out, unsigned* source) const {
     target::ResolvedProfileSnapshot service_snap{};
     if (control_) {
         control_->ReadResolvedProfile(service_snap);
@@ -315,26 +435,21 @@ bool ServiceManager::ResolveHealthCheckContract(
         file_snap.hook_site_rva = active_profile_.hook_site_rva;
         file_snap.candidate_count_rva = active_profile_.candidate_count_rva;
     }
-    return target::SelectHealthCheckContract(pid, service_snap, file_valid_for_pid, file_snap, out);
+    const bool selected = target::SelectHealthCheckContract(pid, service_snap, file_valid_for_pid,
+                                                             file_snap, out);
+    if (source) *source = selected ? ((service_snap.verified && service_snap.pid == pid) ? 1u : 2u) : 0u;
+    return selected;
 }
 
-bool ServiceManager::NativeSelectionSupported() {
-    const DWORD pid = FindImeServicePid();
-    if (!pid) {
-        RefreshActiveProfile(0);
-        return false;
-    }
-    if (pid != profile_pid_ || !profile_detected_) {
-        RefreshActiveProfile(pid);
-    }
+void ServiceManager::UpdateNativeSelection(DWORD pid) {
     target::ResolvedProfileSnapshot contract{};
-    if (ResolveHealthCheckContract(pid, contract)) {
-        return contract.native_selection;
-    }
-    return false;
+    native_selection_supported_.store(
+        pid && ResolveHealthCheckContract(pid, contract) && contract.native_selection,
+        std::memory_order_relaxed);
 }
 
-DWORD ServiceManager::RecoverPollutedService() {
+DWORD ServiceManager::RecoverPollutedService(std::uint64_t attempt_id) {
+    const auto start = common::QueryQpcNow();
     const DWORD pid = FindImeServicePid();
     if (!pid) {
         return 0;
@@ -344,15 +459,22 @@ DWORD ServiceManager::RecoverPollutedService() {
         return pid;
     }
 
-    if (logger_) {
-        logger_->Log("injector", "polluted ImeService pid=%lu detected; restarting", pid);
-    }
+    const auto report = [&](DWORD next, DWORD error, unsigned stage) {
+        EmitDiagEvent(control_, DiagEventId::ServiceRecovery,
+                      error ? DiagLevel::Warn : DiagLevel::Info,
+                      {attempt_id, pid, next, error,
+                       common::QpcElapsedUs(start, common::QueryQpcNow(), control_->qpc_frequency()),
+                       stage});
+    };
+    report(0, ERROR_SUCCESS, 0);
     std::wstring service_path = QueryProcessImagePath(pid);
     HANDLE proc = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
     if (!proc) {
+        report(pid, GetLastError(), 1);
         return pid;
     }
-    TerminateProcess(proc, 0);
+    const BOOL terminated = TerminateProcess(proc, 0);
+    report(0, terminated ? ERROR_SUCCESS : GetLastError(), 2);
     CloseHandle(proc);
 
     for (int attempt = 0; attempt < 30 && IsProcessRunning(pid); ++attempt) {
@@ -378,40 +500,62 @@ DWORD ServiceManager::RecoverPollutedService() {
         }
         bool probe_build = false;
         if (!InspectServiceHookState(new_pid, dll_path_, probe_build)) {
+            report(new_pid, ERROR_SUCCESS, 3);
             return new_pid;
         }
     }
+    report(0, ERROR_TIMEOUT, 3);
     return 0;
 }
 
-void ServiceManager::InjectIntoService(DWORD pid, DWORD /*session*/) {
+void ServiceManager::ReportStage(std::uint64_t id, DWORD pid, ServiceStage stage,
+                                 std::uint64_t start, DWORD error, std::uint64_t wait,
+                                 std::uint64_t exit, std::uint64_t bytes) {
+    const bool failed = error || (wait != core::kDiagNotRun && wait != WAIT_OBJECT_0) ||
+                        (stage == ServiceStage::InitExit && exit != core::kDiagNa && exit != 0);
+    EmitDiagEvent(control_, DiagEventId::ServiceStageResult,
+                  failed ? DiagLevel::Warn : DiagLevel::Trace,
+                  {id, pid, DiagCode(stage), error, wait, exit, bytes,
+                   common::QpcElapsedUs(start, common::QueryQpcNow(), control_->qpc_frequency())});
+}
+
+void ServiceManager::InjectIntoService(DWORD pid, std::uint64_t attempt_id) {
+    auto start = common::QueryQpcNow();
     if (!local_module_) {
+        ReportStage(attempt_id, pid, ServiceStage::LocalModule, start, ERROR_MOD_NOT_FOUND);
         return;
     }
     FARPROC local_init = GetProcAddress(local_module_, "DoubaoTableInitialize");
     if (!local_init) {
+        ReportStage(attempt_id, pid, ServiceStage::LocalExport, start, GetLastError());
         return;
     }
+    start = common::QueryQpcNow();
     HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
                                   PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
                               FALSE, pid);
-    if (!proc) {
-        if (logger_) {
-            logger_->Log("injector", "OpenProcess failed pid=%lu err=%lu", pid, GetLastError());
-        }
-        return;
-    }
+    ReportStage(attempt_id, pid, ServiceStage::OpenProcess, start,
+                proc ? ERROR_SUCCESS : GetLastError());
+    if (!proc) return;
 
     const SIZE_T bytes = (dll_path_.size() + 1) * sizeof(wchar_t);
+    start = common::QueryQpcNow();
     void* remote_path =
         VirtualAllocEx(proc, nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ReportStage(attempt_id, pid, ServiceStage::Allocate, start,
+                remote_path ? ERROR_SUCCESS : GetLastError());
     if (!remote_path) {
         CloseHandle(proc);
         return;
     }
     SIZE_T written = 0;
-    if (!WriteProcessMemory(proc, remote_path, dll_path_.c_str(), bytes, &written) ||
-        written != bytes) {
+    start = common::QueryQpcNow();
+    const BOOL copied = WriteProcessMemory(proc, remote_path, dll_path_.c_str(), bytes, &written);
+    const DWORD copy_error = copied ? (written == bytes ? ERROR_SUCCESS : ERROR_PARTIAL_COPY) :
+                             GetLastError();
+    ReportStage(attempt_id, pid, ServiceStage::Copy, start, copy_error,
+                core::kDiagNotRun, core::kDiagNa, written);
+    if (copy_error) {
         VirtualFreeEx(proc, remote_path, 0, MEM_RELEASE);
         CloseHandle(proc);
         return;
@@ -419,11 +563,22 @@ void ServiceManager::InjectIntoService(DWORD pid, DWORD /*session*/) {
 
     const auto load_lib = reinterpret_cast<LPTHREAD_START_ROUTINE>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+    start = common::QueryQpcNow();
     HANDLE thread = CreateRemoteThread(proc, nullptr, 0, load_lib, remote_path, 0, nullptr);
+    ReportStage(attempt_id, pid, ServiceStage::StartLoad, start,
+                thread ? ERROR_SUCCESS : GetLastError());
     DWORD load_ok = 0;
     if (thread) {
-        if (WaitForSingleObject(thread, 6000) == WAIT_OBJECT_0) {
-            GetExitCodeThread(thread, &load_ok);
+        start = common::QueryQpcNow();
+        const DWORD wait = WaitForSingleObject(thread, 6000);
+        ReportStage(attempt_id, pid, ServiceStage::WaitLoad, start,
+                    wait == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS, wait);
+        if (wait == WAIT_OBJECT_0) {
+            start = common::QueryQpcNow();
+            const BOOL read = GetExitCodeThread(thread, &load_ok);
+            ReportStage(attempt_id, pid, ServiceStage::LoadExit, start,
+                        !read ? GetLastError() : (load_ok ? ERROR_SUCCESS : ERROR_DLL_INIT_FAILED),
+                        wait);
         }
         CloseHandle(thread);
     }
@@ -433,7 +588,10 @@ void ServiceManager::InjectIntoService(DWORD pid, DWORD /*session*/) {
         return;
     }
 
+    start = common::QueryQpcNow();
     HMODULE remote_mod = FindModuleBase(pid, L"DoubaoTableHook.dll");
+    ReportStage(attempt_id, pid, ServiceStage::FindModule, start,
+                remote_mod ? ERROR_SUCCESS : ERROR_MOD_NOT_FOUND);
     if (!remote_mod) {
         CloseHandle(proc);
         return;
@@ -443,85 +601,120 @@ void ServiceManager::InjectIntoService(DWORD pid, DWORD /*session*/) {
                         reinterpret_cast<std::uintptr_t>(local_module_);
     const auto remote_init = reinterpret_cast<LPTHREAD_START_ROUTINE>(
         reinterpret_cast<std::uintptr_t>(remote_mod) + offset);
+    start = common::QueryQpcNow();
     thread = CreateRemoteThread(proc, nullptr, 0, remote_init, nullptr, 0, nullptr);
+    ReportStage(attempt_id, pid, ServiceStage::StartInit, start,
+                thread ? ERROR_SUCCESS : GetLastError());
     if (thread) {
-        if (WaitForSingleObject(thread, 6000) == WAIT_OBJECT_0) {
+        start = common::QueryQpcNow();
+        const DWORD wait = WaitForSingleObject(thread, 6000);
+        ReportStage(attempt_id, pid, ServiceStage::WaitInit, start,
+                    wait == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS, wait);
+        if (wait == WAIT_OBJECT_0) {
+            start = common::QueryQpcNow();
             DWORD init_res = ERROR_GEN_FAILURE;
-            GetExitCodeThread(thread, &init_res);
-            if (logger_) {
-                logger_->Log("injector", "DoubaoTableInitialize pid=%lu res=%lu", pid, init_res);
-            }
+            const BOOL read = GetExitCodeThread(thread, &init_res);
+            ReportStage(attempt_id, pid, ServiceStage::InitExit, start,
+                        read ? ERROR_SUCCESS : GetLastError(), wait,
+                        read ? init_res : core::kDiagNa);
         }
         CloseHandle(thread);
     }
     CloseHandle(proc);
 }
 
-void ServiceManager::EnsureServiceInjected() {
-    std::lock_guard<std::mutex> guard(inject_mutex_);
-    const ULONGLONG start = GetTickCount64();
-    DWORD pid = FindImeServicePid();
+bool ServiceManager::CheckServiceIntegrity(DWORD pid, std::uint64_t attempt_id) {
+    const HMODULE mod = FindModuleBase(pid, L"DoubaoTableHook.dll");
+    const HMODULE exe = FindModuleBase(pid, L"ImeService.exe");
+    target::ResolvedProfileSnapshot contract{};
+    unsigned source = 0;
+    const bool have_contract = mod && exe && ResolveHealthCheckContract(pid, contract, &source);
+    target::PatchObservation check{};
+    const bool intact = have_contract && target::IsRemoteContractPatched(pid, exe, contract, &check);
+    const auto result = !have_contract ? 0 : (intact ? 1 : (check.error ? 3 : 2));
+    const bool changed = last_health_pid_ != pid || last_health_status_ != result;
+    last_health_pid_ = pid;
+    last_health_status_ = result;
+    EmitDiagEvent(control_, DiagEventId::ServiceHealthCheck,
+                  result != 1 && changed ? DiagLevel::Warn : DiagLevel::Info,
+                  {attempt_id, pid, mod != nullptr, exe != nullptr, source,
+                   DiagCode(result), check.error, check.site_read},
+                  changed ? 0 : kFlight);
+    if (have_contract) {
+        EmitDiagEvent(control_, DiagEventId::ServiceIntegrity,
+                      changed ? (intact ? DiagLevel::Info : DiagLevel::Warn) : DiagLevel::Trace,
+                      {DiagCode(contract.strategy), intact,
+                       contract.strategy == static_cast<int>(target::HookStrategy::CandidateBuilderDetour)
+                           ? 5u : 8u,
+                       check.stage, check.error, check.site_read, 1, check.relay_read}, kFlight);
+    }
+    return intact;
+}
+
+void ServiceManager::EnsureServiceInjected(DWORD pid) {
     if (!pid) {
         injected_pid_ = 0;
         unsupported_pid_ = 0;
+        RefreshActiveProfile(0);
+        UpdateNativeSelection(0);
         return;
     }
-    if (pid == unsupported_pid_) {
-        return;
-    }
+    if (pid == unsupported_pid_) return;
+
+    const auto start = common::QueryQpcNow();
+    const auto id = ++attempt_sequence_;
+    const auto started = static_cast<std::uint64_t>(ipc::ReadLong64(
+        control_->state()->selected_service_creation));
+    const auto report = [&](unsigned outcome, DWORD error) {
+        EmitDiagEvent(control_, DiagEventId::ServiceAttempt,
+                      error ? DiagLevel::Warn : DiagLevel::Info,
+                      {id, pid, outcome,
+                       common::QpcElapsedUs(start, common::QueryQpcNow(), control_->qpc_frequency()),
+                       error, started});
+    };
 
     RefreshActiveProfile(pid);
-
+    UpdateNativeSelection(pid);
     if (pid == injected_pid_) {
-        HMODULE mod = FindModuleBase(pid, L"DoubaoTableHook.dll");
-        HMODULE exe = FindModuleBase(pid, L"ImeService.exe");
-        target::ResolvedProfileSnapshot contract{};
-        if (mod && exe && ResolveHealthCheckContract(pid, contract) &&
-            target::IsRemoteContractPatched(pid, exe, contract)) {
-            return;
-        }
+        if (CheckServiceIntegrity(pid, id)) return;
         injected_pid_ = 0;
     }
+    report(0, ERROR_SUCCESS);
 
     DWORD session = 0;
     if (!ProcessIdToSessionId(pid, &session)) {
+        report(4, GetLastError());
         return;
     }
-
-    pid = RecoverPollutedService();
+    pid = RecoverPollutedService(id);
+    service_pid_.store(pid, std::memory_order_relaxed);
     if (!pid) {
         injected_pid_ = 0;
+        RefreshActiveProfile(0);
+        UpdateNativeSelection(0);
+        report(4, ERROR_NOT_FOUND);
         return;
     }
     RefreshActiveProfile(pid);
+    UpdateNativeSelection(pid);
     if (!ProcessIdToSessionId(pid, &session)) {
+        report(4, GetLastError());
         return;
     }
 
-    InjectIntoService(pid, session);
-
-    HMODULE mod = FindModuleBase(pid, L"DoubaoTableHook.dll");
-    HMODULE exe = FindModuleBase(pid, L"ImeService.exe");
-    target::ResolvedProfileSnapshot contract{};
-    const bool ok = mod && exe && ResolveHealthCheckContract(pid, contract) &&
-                    target::IsRemoteContractPatched(pid, exe, contract);
+    InjectIntoService(pid, id);
+    UpdateNativeSelection(pid);
+    const bool ok = CheckServiceIntegrity(pid, id);
     injected_pid_ = ok ? pid : 0;
-
-    if (!ok && control_ && control_->ServiceHookResult() == ERROR_NOT_SUPPORTED) {
+    if (!ok && control_->ServiceHookResult() == ERROR_NOT_SUPPORTED) {
         target::ResolvedProfileSnapshot snap{};
         if (control_->ReadResolvedProfile(snap) && snap.pid == pid && !snap.verified) {
-            // Binary interface contract explicitly rejected by Service: stop retrying this PID.
             unsupported_pid_ = pid;
+            EmitDiagEvent(control_, DiagEventId::ServiceUnsupported, DiagLevel::Warn,
+                          {id, pid, ERROR_NOT_SUPPORTED, snap.pid, snap.verified});
         }
     }
-
-    const ULONGLONG cost = GetTickCount64() - start;
-    if (cost > 1500 || (!ok && (InterlockedIncrement(&inject_failures_) % 8) == 0)) {
-        const LONG hook_res = control_ ? control_->ServiceHookResult() : -1;
-        inject_logger_.LogAlways("inject", "pid=%lu cost=%llu ms ok=%d install=%ld ver=%s", pid,
-                                 static_cast<unsigned long long>(cost), ok ? 1 : 0, hook_res,
-                                 active_profile_.version_name);
-    }
+    report(ok ? 1 : 2, ERROR_SUCCESS);
 }
 
 void ServiceManager::EnsureClientHookForForeground() {
@@ -534,15 +727,16 @@ void ServiceManager::EnsureClientHookForForeground() {
     }
     DWORD pid = 0;
     const DWORD thread = GetWindowThreadProcessId(fg, &pid);
-    if (!thread || pid == GetCurrentProcessId() || pid == FindImeServicePid()) {
+    if (!thread || pid == GetCurrentProcessId() ||
+        pid == service_pid_.load(std::memory_order_relaxed)) {
         return;
     }
     bool already_hooked = false;
     for (auto it = client_hooks_.begin(); it != client_hooks_.end();) {
         FILETIME creation_time{};
-        if (!GetActiveThreadCreationTime(it->tid, creation_time) ||
+        if (!GetActiveThreadCreationTime(it->tid, creation_time, it->pid) ||
             CompareFileTime(&creation_time, &it->creation_time) != 0) {
-            UnhookWindowsHookEx(it->hook);
+            RemoveClientRegistration(*it, 1);
             it = client_hooks_.erase(it);
         } else {
             already_hooked = already_hooked || it->tid == thread;
@@ -559,63 +753,17 @@ void ServiceManager::EnsureClientHookForForeground() {
         return;
     }
     HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, proc, local_module_, thread);
-    if (hook) {
-        client_hooks_.push_back({thread, creation_time, hook});
-        if (logger_) {
-            logger_->Log("injector", "client hook installed pid=%lu tid=%lu", pid, thread);
-        }
+    const DWORD error = hook ? ERROR_SUCCESS : GetLastError();
+    if (hook) client_hooks_.push_back({pid, thread, creation_time, hook});
+    if (hook || thread != last_registration_tid_ || error != last_registration_error_) {
+        EmitDiagEvent(control_, DiagEventId::ClientRegistration,
+                      hook ? DiagLevel::Info : DiagLevel::Warn,
+                      {pid, thread,
+                       common::DiagWindowId(reinterpret_cast<std::uintptr_t>(fg), control_->session_id()),
+                       FiletimeValue(creation_time), hook ? 1u : 0u, error});
+        last_registration_tid_ = thread;
+        last_registration_error_ = error;
     }
-}
-
-void ServiceManager::CheckInsertAlive() {
-    if (!control_) {
-        return;
-    }
-    bool single_char = false;
-    bool disabled = false;
-    control_->ReadFlags(single_char, disabled);
-    const LONG raw = control_->RawSeq();
-    const LONG cache = control_->CacheReadySeq();
-    const ULONGLONG now = GetTickCount64();
-    const bool cache_moved = (cache != prev_cache_);
-    prev_cache_ = cache;
-    if (disabled || cache_moved || raw - cache <= 24) {
-        stale_since_ = 0;
-        return;
-    }
-    if (stale_since_ == 0) {
-        stale_since_ = now;
-        stale_raw_start_ = raw;
-        return;
-    }
-    if (raw - stale_raw_start_ < 10 || now - stale_since_ < 30000 ||
-        now - last_stall_note_ < 300000) {
-        return;
-    }
-    last_stall_note_ = now;
-    stale_since_ = 0;
-
-    const DWORD pid = FindImeServicePid();
-    HMODULE exe = pid ? FindModuleBase(pid, L"ImeService.exe") : nullptr;
-    target::ResolvedProfileSnapshot contract{};
-    const int patched =
-        (pid && exe && ResolveHealthCheckContract(pid, contract) &&
-         target::IsRemoteContractPatched(pid, exe, contract))
-            ? 1
-            : 0;
-    const LONG calls = control_->ServiceCalls();
-    const LONG inserts = control_->ServiceInserts();
-    const DWORD tick = GetTickCount();
-    const LONG call_age =
-        calls ? static_cast<LONG>(tick - static_cast<DWORD>(control_->LastCallMs())) : -1;
-    const LONG insert_age =
-        inserts ? static_cast<LONG>(tick - static_cast<DWORD>(control_->LastInsertMs())) : -1;
-
-    stall_logger_.LogAlways(
-        "stall",
-        "raw=%ld cache=%ld ime=%lu patched=%d calls=%ld inserts=%ld call_age=%ldms "
-        "insert_age=%ldms",
-        raw, cache, pid, patched, calls, inserts, call_age, insert_age);
 }
 
 void ServiceManager::RestartImeServiceForUnload() {
@@ -623,12 +771,22 @@ void ServiceManager::RestartImeServiceForUnload() {
     if (!pid) {
         return;
     }
+    const auto start = common::QueryQpcNow();
+    const auto report = [&](DWORD next_pid, DWORD error, unsigned stage) {
+        EmitDiagEvent(control_, DiagEventId::ServiceRecovery,
+                      error ? DiagLevel::Warn : DiagLevel::Info,
+                      {0, pid, next_pid, error,
+                       common::QpcElapsedUs(start, common::QueryQpcNow(), control_->qpc_frequency()),
+                       stage});
+    };
     const std::wstring service_path = QueryProcessImagePath(pid);
     HANDLE proc = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
     if (!proc) {
+        report(0, GetLastError(), 4);
         return;
     }
-    TerminateProcess(proc, 0);
+    const BOOL terminated = TerminateProcess(proc, 0);
+    report(0, terminated ? ERROR_SUCCESS : GetLastError(), 5);
     CloseHandle(proc);
 
     for (int attempt = 0; attempt < 20 && IsProcessRunning(pid); ++attempt) {
@@ -638,6 +796,7 @@ void ServiceManager::RestartImeServiceForUnload() {
         Sleep(100);
         const DWORD replacement = FindImeServicePid();
         if (replacement && replacement != pid) {
+            report(replacement, ERROR_SUCCESS, 6);
             return;
         }
     }
@@ -647,25 +806,40 @@ void ServiceManager::RestartImeServiceForUnload() {
         PROCESS_INFORMATION info{};
         if (CreateProcessW(service_path.c_str(), nullptr, nullptr, nullptr, FALSE,
                            CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info)) {
+            report(info.dwProcessId, ERROR_SUCCESS, 7);
             CloseHandle(info.hThread);
             CloseHandle(info.hProcess);
+        } else {
+            report(0, GetLastError(), 7);
         }
+    } else {
+        report(0, ERROR_NOT_FOUND, 7);
     }
 }
 
 DWORD WINAPI ServiceManager::WatchThreadProc(LPVOID param) {
     auto* self = static_cast<ServiceManager*>(param);
     DWORD last_pid = 0;
+    ULONGLONG next_check = 0;
     while (!self->stop_watch_.load(std::memory_order_relaxed)) {
         const DWORD pid = FindImeServicePid();
         if (pid != last_pid) {
             last_pid = pid;
-            if (pid) {
-                self->EnsureServiceInjected();
-            } else {
-                std::lock_guard<std::mutex> guard(self->inject_mutex_);
-                self->injected_pid_ = 0;
-            }
+            self->native_selection_supported_.store(false, std::memory_order_relaxed);
+            self->service_pid_.store(pid, std::memory_order_relaxed);
+            next_check = 0;
+        }
+        if (GetTickCount64() >= next_check) {
+            const auto start = common::QueryQpcNow();
+            self->ObserveInventory(pid);
+            self->EnsureServiceInjected(pid);
+            const auto selected = self->service_pid_.load(std::memory_order_relaxed);
+            if (selected != pid) self->ObserveInventory(selected);
+            EmitDiagEvent(self->control_, DiagEventId::WatchTick, DiagLevel::Info,
+                          {selected, 300, common::QpcElapsedUs(start, common::QueryQpcNow(),
+                                                              self->control_->qpc_frequency())},
+                          kFlight);
+            next_check = GetTickCount64() + 2000;
         }
         Sleep(300);
     }
@@ -681,18 +855,26 @@ DWORD WINAPI ServiceManager::SweepThreadProc(LPVOID param) {
 void ServiceManager::StartBackgroundThreads() {
     stop_watch_.store(false, std::memory_order_relaxed);
     watch_thread_ = CreateThread(nullptr, 0, &WatchThreadProc, this, 0, nullptr);
-    HANDLE sweep = CreateThread(nullptr, 0, &SweepThreadProc, this, 0, nullptr);
-    if (sweep) {
-        CloseHandle(sweep);
-    }
+    const DWORD watch_error = watch_thread_ ? ERROR_SUCCESS : GetLastError();
+    sweep_thread_ = CreateThread(nullptr, 0, &SweepThreadProc, this, 0, nullptr);
+    const DWORD sweep_error = sweep_thread_ ? ERROR_SUCCESS : GetLastError();
+    EmitDiagEvent(control_, DiagEventId::LoaderOperation,
+                  watch_error ? DiagLevel::Error : DiagLevel::Info, {4, !watch_error, watch_error});
+    EmitDiagEvent(control_, DiagEventId::LoaderOperation,
+                  sweep_error ? DiagLevel::Warn : DiagLevel::Info, {5, !sweep_error, sweep_error});
 }
 
 void ServiceManager::StopBackgroundThreads() {
     stop_watch_.store(true, std::memory_order_relaxed);
     if (watch_thread_) {
-        WaitForSingleObject(watch_thread_, 2000);
+        WaitForSingleObject(watch_thread_, INFINITE);
         CloseHandle(watch_thread_);
         watch_thread_ = nullptr;
+    }
+    if (sweep_thread_) {
+        WaitForSingleObject(sweep_thread_, INFINITE);
+        CloseHandle(sweep_thread_);
+        sweep_thread_ = nullptr;
     }
 }
 

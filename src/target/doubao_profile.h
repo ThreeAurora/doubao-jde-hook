@@ -92,7 +92,12 @@ bool DetectProfileFromImage(const unsigned char* image, DoubaoProfile& out);
 bool DetectProfileFromFile(const std::wstring& exe_path, DoubaoProfile& out);
 
 // Validate hook site bytes and resolve native function addresses (with .pdata fallback).
-bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile);
+struct LayoutObservation {
+    unsigned stage = 0;
+    unsigned matches = 0;
+};
+bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile,
+                            LayoutObservation* observation = nullptr);
 
 // Bind function pointers from a verified profile.
 NativeFunctions BindNativeFunctions(const unsigned char* image, const DoubaoProfile& profile);
@@ -102,8 +107,15 @@ std::string CandidateTextUtf8(void* candidate);
 
 // Check the remote ImeService patch and its relay prologue.
 bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& profile);
+struct PatchObservation {
+    DWORD error = ERROR_SUCCESS;
+    std::size_t site_read = 0;
+    std::size_t relay_read = 0;
+    unsigned stage = 0;
+};
 bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
-                             const struct ResolvedProfileSnapshot& contract);
+                             const struct ResolvedProfileSnapshot& contract,
+                             PatchObservation* observation = nullptr);
 
 }  // namespace doubao_table::target
 #endif

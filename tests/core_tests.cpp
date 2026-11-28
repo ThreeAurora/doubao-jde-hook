@@ -3,6 +3,12 @@
 #include "core/aux_table.h"
 #include "core/bridge_session.h"
 #include "core/code_table.h"
+#include "core/composition_state.h"
+#include "core/diag_event.h"
+#include "core/diag_format.h"
+#include "core/diag_health.h"
+#include "core/diag_ring.h"
+#include "core/key_state.h"
 #include "core/pipeline.h"
 #include "core/raw_buffer.h"
 #include "core/reset_queue.h"
@@ -10,7 +16,10 @@
 #include "core/shuangpin.h"
 #include "target/patch_verify.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <memory>
 #include <cassert>
 #include <iostream>
 #include <mutex>
@@ -128,6 +137,19 @@ void TestCodeTableAndAliasExcludesAbbreviated() {
     EXPECT(cluh[0] == "从商");
     EXPECT(cluh[1] == "从上");
     EXPECT(cluh[2] == "匆");
+
+    std::istringstream short_codes(
+        "a\t首\t1\n"
+        "aa\t重\t3\n"
+        "ab\t三\t7\n"
+        "ad\t四\t5\n"
+        "ae\t重\t99\n"
+        "af\t序\t7\n");
+    EXPECT(table.LoadFromStream(short_codes));
+    const std::vector<std::string> top3{"首", "重", "三"};
+    EXPECT(table.Lookup("a", 3) == top3);
+    const std::vector<std::string> filtered_top3{"重", "三", "序"};
+    EXPECT(table.Lookup("a", 3, true) == filtered_top3);
 }
 
 void TestPipelineRules() {
@@ -353,6 +375,7 @@ void TestBridgeSessionCalibration() {
     // 1. Fresh empty composition -> replay full target, never cancel/backspace
     {
         const auto d = PlanBridgeSync(session, 1, "", "sh", false);
+        EXPECT(d.reason == BridgeSyncReason::EmptyActual);
         EXPECT(!d.cancel_existing);
         EXPECT(d.letters_to_send == "sh");
         EXPECT(d.needs_raw_display);
@@ -362,6 +385,7 @@ void TestBridgeSessionCalibration() {
     // 2. Monotonic append with Doubao display separator ('shi') -> append suffix only
     {
         const auto d = PlanBridgeSync(session, 1, "sh", "shi", false);
+        EXPECT(d.reason == BridgeSyncReason::Delta);
         EXPECT(!d.cancel_existing);
         EXPECT(d.letters_to_send == "i");
         CommitBridgeSync(session, 1, "ui", "shi");
@@ -409,6 +433,7 @@ void TestBridgeSessionCalibration() {
     // 6. State drift (actual != session.sent) -> Esc cancel + full replay (never N backspaces)
     {
         const auto d = PlanBridgeSync(session, 1, "other", "shishi", false);
+        EXPECT(d.reason == BridgeSyncReason::Drift);
         EXPECT(d.cancel_existing);
         EXPECT(d.letters_to_send == "shishi");
     }
@@ -416,6 +441,7 @@ void TestBridgeSessionCalibration() {
     // 7. Generation changed while actual comp is non-empty -> cancel and replay cleanly
     {
         const auto d = PlanBridgeSync(session, 2, "shi'shi", "shishi", false);
+        EXPECT(d.reason == BridgeSyncReason::GenerationChanged);
         EXPECT(d.cancel_existing);
         EXPECT(d.letters_to_send == "shishi");
     }
@@ -431,6 +457,191 @@ void TestBridgeSessionCalibration() {
         EXPECT(!d_empty.cancel_existing);
         EXPECT(d_empty.letters_to_send.empty());
     }
+}
+
+void TestRawKeyState() {
+    const RawKeyEvent upper_a{RawKey::Letter, true, 'a', true};
+    const RawKeyEvent lower_b{RawKey::Letter, true, 'b'};
+    const RawKeyEvent shift_down{RawKey::Shift, true};
+    const RawKeyEvent shift_up{RawKey::Shift, false};
+    const RawKeyEvent caps_down{RawKey::CapsLock, true};
+    const RawKeyEvent caps_up{RawKey::CapsLock, false};
+
+    RawBufferManager raw;
+    RawKeyState keys;
+    raw.SetForeground(11, 101);
+
+    const auto start = raw.Generation();
+    EXPECT(keys.Apply(raw, shift_down, true, false).effect == RawKeyEffect::None);
+    EXPECT(keys.Apply(raw, upper_a, true, false).effect == RawKeyEffect::None);
+    EXPECT(keys.Apply(raw, shift_up, true, false).effect == RawKeyEffect::None);
+    EXPECT(raw.ActiveKeys().empty());
+    EXPECT(raw.Generation() == start);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+    EXPECT(raw.ActiveKeys() == "b");
+
+    // A shifted letter alone still clears a nonempty raw, even without Shift down.
+    EXPECT(keys.Apply(raw, upper_a, true, true).effect == RawKeyEffect::Changed);
+    EXPECT(raw.ActiveKeys().empty());
+    EXPECT(raw.Generation() > start);
+    keys.Apply(raw, {RawKey::Letter, true, 'n'}, true, false);
+    EXPECT(keys.Apply(raw, {RawKey::Letter, true, 'i'}, true, false).previous_letter == 'n');
+    EXPECT(raw.ActiveKeys() == "ni");
+
+    const auto literal = keys.Apply(raw, shift_down, true, true);
+    EXPECT(literal.effect == RawKeyEffect::FlushLiteral);
+    EXPECT(literal.literal == "ni");
+    EXPECT(raw.ActiveKeys().empty());
+    keys.Apply(raw, upper_a, true, false);
+    keys.Apply(raw, shift_up, true, false);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+    EXPECT(keys.Apply(raw, shift_down, true, false).effect == RawKeyEffect::Changed);
+    EXPECT(raw.ActiveKeys().empty());
+
+    // CapsLock autorepeat is one toggle; releasing and pressing again restores raw input.
+    keys.Apply(raw, caps_down, true, false);
+    keys.Apply(raw, caps_down, true, false);
+    keys.Apply(raw, caps_up, true, false);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::None);
+    EXPECT(raw.ActiveKeys().empty());
+    keys.Apply(raw, caps_down, true, false);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+    EXPECT(keys.Apply(raw, caps_down, true, false).effect == RawKeyEffect::None);
+    EXPECT(raw.ActiveKeys() == "b");
+    keys.Apply(raw, caps_up, true, false);
+    EXPECT(keys.Apply(raw, caps_down, true, false).effect == RawKeyEffect::Changed);
+    EXPECT(raw.ActiveKeys().empty());
+    keys.Apply(raw, caps_up, true, false);
+    keys.Apply(raw, caps_down, false, false);
+    keys.Apply(raw, caps_up, false, false);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+
+    for (const auto separator : {RawKeyEvent{RawKey::Space, true},
+                                 RawKeyEvent{RawKey::Enter, true},
+                                 RawKeyEvent{RawKey::Digit, true},
+                                 RawKeyEvent{RawKey::Escape, true},
+                                 RawKeyEvent{RawKey::Backspace, true},
+                                 RawKeyEvent{RawKey::Punctuation, false}}) {
+        EXPECT(keys.Apply(raw, separator, true, false).effect == RawKeyEffect::Changed);
+        EXPECT(keys.Apply(raw, upper_a, true, false).effect == RawKeyEffect::None);
+        EXPECT(keys.Apply(raw, separator, true, false).effect == RawKeyEffect::None);
+        EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+        EXPECT(raw.ActiveKeys() == "b");
+    }
+
+    keys.Apply(raw, upper_a, true, false);
+    EXPECT(raw.SetForeground(22, 102));
+    keys.ResetSelection();
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+    EXPECT(raw.SetForeground(11, 101));
+    keys.ResetSelection();
+    EXPECT(raw.ActiveKeys().empty());
+    EXPECT(keys.Apply(raw, upper_a, true, false).effect == RawKeyEffect::None);
+    EXPECT(raw.ConsumeExternalReset({1, 101, 11, raw.Generation()}) == ResetOutcome::ClearedActive);
+    keys.ResetSelection();
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+
+    keys.Apply(raw, upper_a, true, false);
+    EXPECT(keys.Apply(raw, lower_b, false, false).effect == RawKeyEffect::None);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+    EXPECT(keys.Apply(raw, lower_b, false, false).effect == RawKeyEffect::Changed);
+    EXPECT(keys.Apply(raw, {RawKey::Letter, true, 'b', false, true}, true, false).effect ==
+           RawKeyEffect::None);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
+    keys.SelectionPending();
+    EXPECT(keys.Apply(raw, {RawKey::Letter, true, 'c'}, true, false).previous_letter == '\0');
+    EXPECT(raw.ActiveKeys() == "c");
+    EXPECT(keys.Apply(raw, {RawKey::Other, false}, true, false).effect == RawKeyEffect::None);
+    EXPECT(raw.ActiveKeys() == "c");
+}
+
+void TestCompositionResetGenerations() {
+    using Probe = CompositionProbeState;
+    EXPECT(MergeCompositionProbes(Probe::Unknown, Probe::Unknown) == Probe::Unknown);
+    EXPECT(MergeCompositionProbes(Probe::Inactive, Probe::Unknown) == Probe::Inactive);
+    EXPECT(MergeCompositionProbes(Probe::Unknown, Probe::Inactive) == Probe::Inactive);
+    EXPECT(MergeCompositionProbes(Probe::Inactive, Probe::Inactive) == Probe::Inactive);
+    EXPECT(MergeCompositionProbes(Probe::Inactive, Probe::Active) == Probe::Active);
+    EXPECT(MergeCompositionProbes(Probe::Active, Probe::Inactive) == Probe::Active);
+    EXPECT(MergeCompositionProbes(Probe::Active, Probe::Unknown) == Probe::Active);
+    EXPECT(MergeCompositionProbes(Probe::Unknown, Probe::Active) == Probe::Active);
+
+    constexpr std::uint32_t kPid = 101;
+    constexpr std::uint32_t kTidA = 201, kTidB = 202;
+    constexpr std::uint64_t kWindowA = 11, kWindowB = 22;
+    RawBufferManager raw;
+    CompositionTracker thread_a, thread_b;
+    ResetQueueData queue{};
+    ResetQueueInit(queue);
+    std::int32_t cursor = 0;
+
+    raw.SetForeground(kWindowA, kPid);
+    raw.AppendLetter('a');
+    const auto first = raw.Generation();
+    EXPECT(thread_a.Observe(Probe::Active, {kPid, kTidA, kWindowA, first, true}).pid == 0);
+    EXPECT(thread_b.Observe(Probe::Inactive, {}).pid == 0);
+    EXPECT(thread_a.Observe(Probe::Unknown, {}).pid == 0);
+    EXPECT(raw.ClearActive());
+    const auto second = raw.Generation();
+    EXPECT(second > first);
+    // A pre-dispatch sample can still see the old native composition after
+    // the Loader has handled a commit and published an empty raw.
+    thread_a.Observe(Probe::Active, {kPid, kTidA, kWindowA, second, false});
+    raw.AppendLetter('b');
+    const auto ended = thread_a.Observe(Probe::Inactive, {});
+    EXPECT(ended.pid == kPid && ended.tid == kTidA && ended.window_id == kWindowA);
+    EXPECT(ended.generation == first);
+    EXPECT(thread_a.Observe(Probe::Inactive, {}).pid == 0);
+    ResetQueuePush(queue, ended.pid, ended.window_id, ended.generation);
+    const auto delayed = ResetQueueDrain(queue, cursor);
+    EXPECT(delayed.size() == 1 && delayed.front().generation == first);
+    EXPECT(raw.ConsumeExternalReset(delayed.front()) == ResetOutcome::IgnoredStaleGeneration);
+    EXPECT(raw.ActiveKeys() == "b" && raw.Generation() == second);
+    EXPECT(raw.ConsumeExternalReset(delayed.front()) == ResetOutcome::IgnoredDuplicate);
+
+    thread_a.Observe(Probe::Active, {kPid, kTidA, kWindowA, second, true});
+    const auto ended_second = thread_a.Observe(Probe::Inactive, {});
+    ResetQueuePush(queue, ended_second.pid, ended_second.window_id, ended_second.generation);
+    ResetQueuePush(queue, kPid, kWindowA, first);   // Later producer with older generation.
+    ResetQueuePush(queue, kPid, kWindowA, 0);       // Legacy producer cannot lower it either.
+    const auto coalesced = ResetQueueDrain(queue, cursor);
+    EXPECT(coalesced.size() == 1 && coalesced.front().generation == second);
+    EXPECT(raw.ConsumeExternalReset(coalesced.front()) == ResetOutcome::ClearedActive);
+    EXPECT(raw.ActiveKeys().empty());
+
+    raw.AppendLetter('c');
+    const auto gen_a = raw.Generation();
+    thread_a.Observe(Probe::Active, {kPid, kTidA, kWindowA, gen_a, true});
+    raw.SetForeground(kWindowB, kPid);
+    raw.AppendLetter('d');
+    const auto gen_b = raw.Generation();
+    thread_b.Observe(Probe::Active, {kPid, kTidB, kWindowB, gen_b, true});
+    const auto ended_a = thread_a.Observe(Probe::Inactive, {});
+    EXPECT(ended_a.window_id == kWindowA && ended_a.generation == gen_a && gen_a < gen_b);
+    const auto old_background = ResetQueuePush(queue, kPid, kWindowA, first);
+    const auto new_background = ResetQueuePush(queue, ended_a.pid, ended_a.window_id,
+                                               ended_a.generation);
+    EXPECT(new_background > old_background);
+    const auto bg = ResetQueueDrain(queue, cursor);
+    EXPECT(bg.size() == 1 && bg.front().generation == gen_a);
+    EXPECT(raw.ConsumeExternalReset({bg.front().seq - 1, kPid, kWindowA, first}) ==
+           ResetOutcome::IgnoredStaleGeneration);
+    EXPECT(raw.ConsumeExternalReset(bg.front()) == ResetOutcome::ClearedBackground);
+    EXPECT(raw.ActiveKeys() == "d" && raw.Generation() == gen_b);
+    EXPECT(thread_b.Observe(Probe::Inactive, {}).generation == gen_b);
+    raw.SetForeground(kWindowA, kPid);
+    EXPECT(raw.ActiveKeys().empty());
+
+    raw.SetForeground(kWindowB, kPid);
+    EXPECT(raw.Generation() > gen_b && raw.ActiveKeys() == "d");
+    EXPECT(raw.ConsumeExternalReset({cursor + 1, kPid, kWindowB, gen_b}) ==
+           ResetOutcome::IgnoredStaleGeneration);
+    EXPECT(raw.ActiveKeys() == "d");
+    EXPECT(raw.Backspace());
+    raw.AppendLetter('e');
+    EXPECT(raw.ConsumeExternalReset({cursor + 2, kPid, kWindowB, gen_b}) ==
+           ResetOutcome::IgnoredStaleGeneration);
+    EXPECT(raw.ActiveKeys() == "e");
 }
 
 void TestRawBufferAndBridgeEndToEnd() {
@@ -658,9 +869,9 @@ void TestMultiClientResetQueue() {
         broken.next_seq = 10;
         broken.head = 0;
         broken.count = 999;  // corrupted count > kCapacity
-        broken.entries[0] = ResetQueueEntry{11, kPidA, kHwndA};
-        broken.entries[1] = ResetQueueEntry{0, 0, 0};  // incomplete write before crash
-        broken.entries[2] = ResetQueueEntry{12, kPidB, kHwndB};
+        broken.entries[0] = ResetQueueEntry{11, kPidA, kHwndA, 100};
+        broken.entries[1] = ResetQueueEntry{};  // incomplete write before crash
+        broken.entries[2] = ResetQueueEntry{12, kPidB, kHwndB, 200};
         ResetQueueSanitizeAfterAbandon(broken);
         EXPECT(broken.head == 0);
         EXPECT(broken.count == 2);
@@ -669,6 +880,7 @@ void TestMultiClientResetQueue() {
         const auto recovered = ResetQueueDrain(broken, rec_cursor);
         EXPECT(recovered.size() == 2);
         EXPECT(recovered[0].pid == kPidA && recovered[1].pid == kPidB);
+        EXPECT(recovered[0].generation == 100 && recovered[1].generation == 200);
         // Queue continues accepting new events normally after abandon recovery
         EXPECT(ResetQueuePush(broken, kPidC, kHwndC) == 13);
         const auto post_rec = ResetQueueDrain(broken, rec_cursor);
@@ -893,6 +1105,253 @@ void TestSchemeOverrides() {
            s.pair_aliases[1].to == 'f');
 }
 
+DiagEvent MakeTestEvent(DiagRole role, std::uint64_t seq) {
+    DiagEvent event{};
+    event.role = role;
+    event.level = DiagLevel::Info;
+    event.event_id = DiagEventId::RawChange;
+    event.qpc_ticks = seq + 1;
+    event.producer_seq = seq;
+    event.session_id = 91;
+    event.pid = 100;
+    event.tid = 101;
+    event.config_epoch = 2;
+    return event;
+}
+
+void TestDiagTransport() {
+    auto pool = std::make_unique<DiagTransportPool>();
+    auto& delayed = pool->normal.slots[0];
+    EXPECT(diag_atomic::CompareExchange(delayed.state, Writing, Free) == Free);
+    constexpr unsigned passes = 4096;
+    for (unsigned i = 0; i < passes; ++i) {
+        const auto event = MakeTestEvent(DiagRole::Loader, i);
+        EXPECT(pool->TryPush(event));
+        unsigned received = 0;
+        pool->VisitSlots([&](DiagSlot& slot) {
+            DiagEvent copy{};
+            if (DiagSlots<512>::TryPop(slot, copy)) {
+                EXPECT(copy.producer_seq == i);
+                ++received;
+            }
+        });
+        EXPECT(received == 1);
+        EXPECT(diag_atomic::Load(delayed.state) == Writing);
+    }
+    delayed.event = MakeTestEvent(DiagRole::Client, 4400);
+    diag_atomic::Store(delayed.state, Ready);
+    DiagEvent completed{};
+    EXPECT(DiagSlots<512>::TryPop(delayed, completed));
+    EXPECT(completed.producer_seq == 4400);
+    EXPECT(diag_atomic::Load(delayed.state) == Free);
+    EXPECT(pool->normal.Drops() == 0);
+
+    for (auto& slot : pool->normal.slots) diag_atomic::Store(slot.state, Writing);
+    EXPECT(!pool->TryPush(MakeTestEvent(DiagRole::Service, 2)));
+    auto warning = MakeTestEvent(DiagRole::Service, 3);
+    warning.level = DiagLevel::Warn;
+    EXPECT(pool->TryPush(warning));
+    for (auto& slot : pool->priority.slots) diag_atomic::Store(slot.state, Writing);
+    EXPECT(!pool->TryPush(warning));
+    EXPECT(pool->normal.Drops() == 1);
+    EXPECT(pool->priority.Drops() == 1);
+}
+
+void TestDiagTransportConcurrent() {
+    auto pool = std::make_unique<DiagTransportPool>();
+    constexpr unsigned producers = 6;
+    constexpr unsigned per_producer = 5000;
+    std::atomic<unsigned> finished{0};
+    std::atomic<unsigned> accepted{0};
+    std::atomic<bool> start{false};
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < producers; ++i) {
+        threads.emplace_back([&, i] {
+            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (unsigned k = 0; k < per_producer; ++k) {
+                const auto id = i * per_producer + k;
+                auto event = MakeTestEvent(static_cast<DiagRole>(i % 3), id);
+                event.level = i % 2 ? DiagLevel::Warn : DiagLevel::Info;
+                event.pid = i + 100;
+                event.args[7] = event.session_id ^ (id * 347u) ^ event.pid;
+                if (pool->TryPush(event)) accepted.fetch_add(1, std::memory_order_relaxed);
+            }
+            finished.fetch_add(1, std::memory_order_release);
+        });
+    }
+    std::vector<bool> visited(producers * per_producer, false);
+    unsigned count = 0;
+    const auto drain = [&] {
+        pool->VisitSlots([&](DiagSlot& slot) {
+            DiagEvent event{};
+            if (!DiagSlots<512>::TryPop(slot, event)) return;
+            const auto id = event.producer_seq;
+            EXPECT(id < visited.size());
+            EXPECT(!visited[id]);
+            EXPECT(event.pid == id / per_producer + 100);
+            EXPECT(event.qpc_ticks == id + 1);
+            EXPECT(event.args[7] == (91 ^ (id * 347) ^ event.pid));
+            EXPECT(event.role == static_cast<DiagRole>((event.pid - 100) % 3));
+            visited[id] = true;
+            ++count;
+        });
+    };
+    start.store(true, std::memory_order_release);
+    while (finished.load(std::memory_order_acquire) < producers) {
+        drain();
+        std::this_thread::yield();
+    }
+    for (auto& thread : threads) thread.join();
+    drain();
+    EXPECT(count != 0);
+    EXPECT(count == accepted.load());
+    EXPECT(count + pool->normal.Drops() + pool->priority.Drops() == producers * per_producer);
+}
+
+void TestFlightRecorder() {
+    auto recorder = std::make_unique<FlightRecorder>();
+    for (unsigned i = 0; i < 4096; ++i) {
+        recorder->Record(MakeTestEvent(DiagRole::Loader, 3 * i));
+    }
+    for (unsigned i = 0; i < 2048; ++i) {
+        recorder->Record(MakeTestEvent(DiagRole::Service, 3 * (2047 - i) + 1));
+    }
+    for (unsigned i = 0; i < 6144; ++i) {
+        recorder->Record(MakeTestEvent(DiagRole::Client, 3 * i + 2));
+    }
+    const auto frozen = recorder->Freeze();
+    EXPECT(frozen.size() == FlightRecorder::kCapacity);
+    EXPECT(recorder->Overwritten() == 4096);
+    EXPECT(std::is_sorted(frozen.begin(), frozen.end(), [](const auto& a, const auto& b) {
+        return a.qpc_ticks < b.qpc_ticks;
+    }));
+    std::array<unsigned, 3> counts{};
+    for (const auto& event : frozen) ++counts[static_cast<unsigned>(event.role)];
+    EXPECT(counts[0] == 4096 && counts[1] == 2048 && counts[2] == 2048);
+    EXPECT(frozen.front().role == DiagRole::Loader && frozen.front().qpc_ticks == 1);
+    EXPECT(frozen.back().role == DiagRole::Client && frozen.back().producer_seq == 18431);
+    recorder->Record(MakeTestEvent(DiagRole::Loader, 24600));
+    EXPECT(frozen.front().qpc_ticks == 1);
+}
+
+void TestDiagFormat() {
+    EXPECT(EscapeDiagValue("UTF-8 鹤\r\n\"\\") == R"diag("UTF-8 鹤\r\n\"\\")diag");
+    const std::string raw = "PRIVATE-TYPED-CODE";
+    const std::string word = "PRIVATE-CANDIDATE";
+    const std::string window = "PRIVATE-TITLE";
+    const std::string pipe = "PRIVATE-PIPE";
+    auto event = MakeTestEvent(DiagRole::Loader, 20);
+    event.flags = kDiagFlagDeferred;
+    event.args[0] = static_cast<unsigned>(RawOperation::Clear);
+    event.args[1] = static_cast<unsigned>(RawReason::ExternalReset);
+    event.args[2] = 27;
+    event.args[3] = raw.size();
+    event.args[4] = 0;
+    event.args[5] = 64;
+    event.args[6] = 72;
+    event.args[7] = 1;
+    const DiagClock clock{10, 1000000, 0};
+    const auto line = FormatDiagEvent(event, clock);
+    EXPECT(line == "1970-01-01T00:00:00.000011Z qpc_us=11 session=91 pid=100 tid=101 started=0 "
+                   "role=loader level=INFO event=raw_change seq=20 cfg=2 deferred=1 op=clear "
+                   "reason=external_reset window_id=27 len_before=18 len_after=0 gen=64 "
+                   "raw_seq=72 published=1\n");
+    DiagManifest manifest{};
+    manifest.clock = clock;
+    manifest.observed_roles = 5;
+    manifest.stranded_slots = 1;
+    manifest.manual = true;
+    const auto summary = FormatDiagManifest(manifest);
+    EXPECT(summary.find("missing_roles=2") != std::string::npos);
+    EXPECT(summary.find("completion_marker=complete") != std::string::npos);
+    const auto health = FormatDiagHealth({}, {HealthVerdict::ServiceSilent, 3, true});
+    EXPECT(health.find("verdict=service_silent") != std::string::npos);
+    const auto output = line + summary + health;
+    for (const auto& sensitive : {raw, word, window, pipe}) {
+        EXPECT(output.find(sensitive) == std::string::npos);
+    }
+    event.event_id = static_cast<DiagEventId>(UINT16_MAX);
+    EXPECT(!ValidDiagEvent(event));
+    EXPECT(FormatDiagEvent(event, clock).find(" event=unknown ") != std::string::npos);
+    event.event_id = DiagEventId::CandidateSkip;
+    event.args[2] = kDiagNa;
+    event.args[3] = UINT32_MAX;
+    event.args[7] = kDiagNotRun;
+    const auto failure = FormatDiagEvent(event, clock);
+    EXPECT(failure.find("ipc_stage=na win32_error=4294967295") != std::string::npos);
+    EXPECT(failure.find("read_status=not_run") != std::string::npos);
+    EXPECT(FormatDiagUtc(-1) == "1969-12-31T23:59:59.999999Z");
+}
+
+void TestDiagHealth() {
+    DiagHealthEvaluator evaluator;
+    HealthSnapshot sample;
+    sample.session_id = 1;
+    sample.service_pid = 9;
+    sample.service_creation_time = 100;
+    sample.service_observed = true;
+    sample.foreground_id = 51;
+    const auto next = [&] {
+        sample.now_ms += 2000;
+        return evaluator.Sample(sample);
+    };
+    EXPECT(next().verdict == HealthVerdict::Unknown);
+    EXPECT(next().verdict == HealthVerdict::Idle);
+    sample.insert_enabled = false;
+    EXPECT(next().verdict == HealthVerdict::Disabled);
+    sample.insert_enabled = true;
+    EXPECT(next().verdict == HealthVerdict::Unknown);
+    sample.composition_active = true;
+    ++sample.ll_enters;
+    ++sample.non_empty_raw_publishes;
+    ++sample.raw_seq;
+    ++sample.candidate_ready_seq;
+    ++sample.service_calls;
+    EXPECT(next().verdict == HealthVerdict::Healthy); // short code without a cache acknowledgement
+    ++sample.no_plan_count;
+    EXPECT(next().verdict == HealthVerdict::Healthy);
+    ++sample.dedup_count;
+    EXPECT(next().verdict == HealthVerdict::Healthy);
+    ++sample.plan_count;
+    ++sample.failed_plans;
+    EXPECT(next().verdict == HealthVerdict::NoInsert);
+    ++sample.plan_count;
+    ++sample.service_inserts;
+    EXPECT(next().verdict == HealthVerdict::Healthy);
+    sample.pump_age_ms = 4001;
+    EXPECT(next().verdict == HealthVerdict::PumpStall);
+    EXPECT(!next().snapshot);
+    EXPECT(next().snapshot);
+    for (unsigned i = 0; i < 29; ++i) EXPECT(!next().snapshot);
+    EXPECT(next().snapshot);
+    sample.pump_age_ms = 0;
+    sample.ll_expected = true;
+    EXPECT(next().verdict == HealthVerdict::LlSilent);
+    EXPECT(!next().snapshot);
+    EXPECT(next().snapshot);
+    sample.ll_expected = false;
+    ++sample.non_empty_raw_publishes;
+    ++sample.diag_drops;
+    EXPECT(next().verdict == HealthVerdict::Unknown);
+    for (unsigned i = 1; i <= 3; ++i) {
+        ++sample.non_empty_raw_publishes;
+        ++sample.ll_enters;
+        const auto alarm = next();
+        EXPECT(alarm.verdict == HealthVerdict::ServiceSilent);
+        EXPECT(alarm.snapshot == (i == 3));
+    }
+    ++sample.service_creation_time;
+    sample.service_calls = 0;
+    EXPECT(next().verdict == HealthVerdict::ServiceChanged); // same PID, new instance
+    sample.service_observed = false;
+    ++sample.non_empty_raw_publishes;
+    EXPECT(next().verdict == HealthVerdict::Unknown);
+    ++sample.foreground_id;
+    EXPECT(next().verdict == HealthVerdict::Unknown);
+    ++sample.session_id;
+    EXPECT(next().verdict == HealthVerdict::Unknown);
+}
+
 }  // namespace
 
 int main() {
@@ -902,11 +1361,18 @@ int main() {
     TestPipelineRules();
     TestShuangpinAbbreviatedSentenceBridge();
     TestBridgeSessionCalibration();
+    TestRawKeyState();
+    TestCompositionResetGenerations();
     TestRawBufferAndBridgeEndToEnd();
     TestMultiClientResetQueue();
     TestDetourPatchVerification();
     TestPagingCallPatchVerification();
     TestSchemeOverrides();
+    TestDiagTransport();
+    TestDiagTransportConcurrent();
+    TestFlightRecorder();
+    TestDiagFormat();
+    TestDiagHealth();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";
     return 0;
 }

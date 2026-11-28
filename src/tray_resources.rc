@@ -1,4 +1,5 @@
 1 ICON "src/app.ico"
-101 RCDATA "doubao-hook-next/dist/x64-guarded/DoubaoTableHook.dll"
-102 RCDATA "doubao-hook-next/dist/x64-guarded/code_table.txt"
-104 RCDATA "doubao-hook-next/dist/x64-guarded/aux1.tsv"
+1 24 "src/app.manifest"
+101 RCDATA "DoubaoTableHook.dll"
+102 RCDATA "code_table.txt"
+104 RCDATA "aux1.tsv"

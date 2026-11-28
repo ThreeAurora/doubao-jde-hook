@@ -206,7 +206,12 @@ bool DetectProfileFromFile(const std::wstring& exe_path, DoubaoProfile& out) {
     return MatchByPeHeaders(nt, out);
 }
 
-bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) {
+bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile,
+                            LayoutObservation* observation) {
+    const auto note = [observation](unsigned stage, unsigned matches = 0) {
+        if (observation) *observation = {stage, matches};
+    };
+    note(1);
     profile.verified = false;
     const SectionSpan span = ExecutableSection(image);
     if (!span.begin) {
@@ -216,10 +221,12 @@ bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) 
     if (profile.strategy == HookStrategy::CandidateBuilderDetour) {
         const auto* site = image + profile.hook_site_rva;
         if (site < span.begin || site + profile.detour_expected_bytes.size() > span.end) {
+            note(2);
             return false;
         }
         if (std::memcmp(site, profile.detour_expected_bytes.data(),
                         profile.detour_expected_bytes.size()) != 0) {
+            note(3);
             return false;
         }
         profile.verified = true;
@@ -255,6 +262,7 @@ bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) 
         }
         // Strict interface contract: hook site must be uniquely identified across .text.
         if (site_matches != 1) {
+            note(4, static_cast<unsigned>(site_matches));
             return false;
         }
         profile.page_block_rva = matched_block_rva;
@@ -277,7 +285,9 @@ bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) 
         {&profile.make_phrase_rva, kMakePhraseBytes, sizeof(kMakePhraseBytes)},
         {&profile.insert_candidate_rva, kInsertCandidateBytes, sizeof(kInsertCandidateBytes)},
     };
+    unsigned interface_stage = 10;
     for (const auto& pattern : patterns) {
+        ++interface_stage;
         const auto* expected = image + *pattern.slot;
         if (expected >= span.begin && expected + pattern.length <= span.end &&
             std::memcmp(expected, pattern.bytes, pattern.length) == 0) {
@@ -294,12 +304,14 @@ bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) 
             }
         }
         if (matches != 1) {
+            note(interface_stage, static_cast<unsigned>(matches));
             profile.verified = false;
             return false;
         }
         *pattern.slot = static_cast<std::size_t>(found - image);
     }
 
+    note(0, 1);
     return profile.verified;
 }
 
@@ -339,55 +351,59 @@ std::string CandidateTextUtf8(void* candidate) {
 }
 
 bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
-                             const ResolvedProfileSnapshot& contract) {
-    if (!pid || !exe_base || contract.hook_site_rva == 0) {
-        return false;
-    }
+                             const ResolvedProfileSnapshot& contract, PatchObservation* observation) {
+    PatchObservation local{};
+    auto& check = observation ? *observation : local;
+    check = {};
+    if (!pid || !exe_base || contract.hook_site_rva == 0) return false;
     HANDLE process = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
     if (!process) {
+        check.stage = 1;
+        check.error = GetLastError();
         return false;
     }
-
-    const auto base_addr = reinterpret_cast<std::uintptr_t>(exe_base);
-    const auto site_addr = base_addr + contract.hook_site_rva;
+    const auto read = [&](std::uintptr_t address, unsigned char* buffer, std::size_t size,
+                          std::size_t& actual, unsigned stage) {
+        check.stage = stage;
+        SIZE_T received = 0;
+        const BOOL ok = ReadProcessMemory(process, reinterpret_cast<const void*>(address),
+                                          buffer, size, &received);
+        check.error = ok ? (received == size ? ERROR_SUCCESS : ERROR_PARTIAL_COPY) : GetLastError();
+        actual = received;
+        return check.error == ERROR_SUCCESS;
+    };
+    const auto base = reinterpret_cast<std::uintptr_t>(exe_base);
+    const auto site = base + contract.hook_site_rva;
     const auto strategy = static_cast<HookStrategy>(contract.strategy);
     bool patched = false;
-
+    std::uintptr_t relay = 0;
     if (strategy == HookStrategy::CandidateBuilderDetour) {
         unsigned char patch[5]{};
-        SIZE_T read = 0;
-        std::uintptr_t relay_target = 0;
-        if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), patch,
-                              sizeof(patch), &read) &&
-            read == sizeof(patch) &&
-            ValidateDetourPatch(patch, sizeof(patch), site_addr, relay_target)) {
-            unsigned char relay_bytes[kDetourRelayPrologue.size()]{};
-            SIZE_T relay_read = 0;
-            patched = ReadProcessMemory(process, reinterpret_cast<const void*>(relay_target),
-                                        relay_bytes, sizeof(relay_bytes), &relay_read) &&
-                      MatchesDetourRelayPrologue(relay_bytes, relay_read);
+        if (read(site, patch, sizeof(patch), check.site_read, 2)) {
+            check.stage = 3;
+            if (ValidateDetourPatch(patch, sizeof(patch), site, relay)) {
+                unsigned char prologue[kDetourRelayPrologue.size()]{};
+                if (read(relay, prologue, sizeof(prologue), check.relay_read, 4)) {
+                    check.stage = 5;
+                    patched = MatchesDetourRelayPrologue(prologue, check.relay_read);
+                }
+            }
         }
     } else if (strategy == HookStrategy::PagingCountCallPatch) {
-        unsigned char block[8]{};
-        SIZE_T read = 0;
-        if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), block,
-                              sizeof(block), &read) &&
-            read == sizeof(block)) {
-            const auto orig_target = base_addr + contract.candidate_count_rva;
-            std::uintptr_t relay_target = 0;
-            if (ValidatePagingCallBlockPatch(block, site_addr, contract.count_call_offset,
-                                             orig_target, relay_target)) {
-                unsigned char relay_bytes[9]{};
-                SIZE_T relay_read = 0;
-                if (ReadProcessMemory(process, reinterpret_cast<const void*>(relay_target),
-                                      relay_bytes, sizeof(relay_bytes), &relay_read) &&
-                    relay_read == sizeof(relay_bytes)) {
-                    patched = MatchesPagingRelayPrologue(relay_bytes);
+        unsigned char patch[8]{};
+        if (read(site, patch, sizeof(patch), check.site_read, 2)) {
+            check.stage = 3;
+            if (ValidatePagingCallBlockPatch(patch, site, contract.count_call_offset,
+                                             base + contract.candidate_count_rva, relay)) {
+                unsigned char prologue[kPagingRelayPrologue.size()]{};
+                if (read(relay, prologue, sizeof(prologue), check.relay_read, 4)) {
+                    check.stage = 5;
+                    patched = MatchesPagingRelayPrologue(prologue);
                 }
             }
         }
     }
-
+    if (patched) check.stage = 6;
     CloseHandle(process);
     return patched;
 }

@@ -32,13 +32,22 @@ DLL_SRCS=(
     src/client/dll_main.cpp
 )
 
+DIAG_CORE_SRCS=(
+    src/core/diag_format.cpp
+    src/core/diag_health.cpp
+)
+
 LOADER_SRCS=(
+    "${DIAG_CORE_SRCS[@]}"
     src/common/log.cpp
     src/core/scheme.cpp
     src/core/alias_rule.cpp
     src/core/code_table.cpp
     src/core/raw_buffer.cpp
+    src/core/key_state.cpp
     src/target/doubao_profile.cpp
+    src/loader/diag_collector.cpp
+    src/loader/diag_writer.cpp
     src/loader/settings.cpp
     src/loader/payload.cpp
     src/loader/injector.cpp
@@ -52,7 +61,7 @@ mkdir -p "$OUT_DIR"
 echo "==> Running host core unit tests"
 TEST_BIN="$OUT_DIR/core_tests"
 "$ZIG_BIN" c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -Isrc \
-    "${CORE_SRCS[@]}" tests/core_tests.cpp -o "$TEST_BIN"
+    "${CORE_SRCS[@]}" "${DIAG_CORE_SRCS[@]}" src/core/key_state.cpp tests/core_tests.cpp -o "$TEST_BIN"
 "$TEST_BIN"
 rm -f "$TEST_BIN"
 

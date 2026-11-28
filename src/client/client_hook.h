@@ -9,7 +9,7 @@ void SetSelfModule(HMODULE module);
 HMODULE SelfModule();
 
 // Publish whether the focused TSF/IMM context currently has an active composition.
-void PublishCompositionState();
+void PublishCompositionState(unsigned message_class);
 
 // Install / uninstall IAT hooks on tsf-oime-core.dll -> doubaoime-rpc-new.dll.
 void EnsureClientHook();
