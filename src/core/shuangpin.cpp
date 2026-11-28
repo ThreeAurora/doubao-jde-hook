@@ -44,15 +44,6 @@ std::string StripSeparators(std::string_view text) {
     return out;
 }
 
-bool LooksLikeLiteralFullPinyin(std::string_view keys) {
-    if (keys.size() < 3) {
-        return false;
-    }
-    return (keys[0] == 'z' && keys[1] == 'h') ||
-           (keys[0] == 'c' && keys[1] == 'h') ||
-           (keys[0] == 's' && keys[1] == 'h');
-}
-
 }  // namespace
 
 std::string SyllableForPair(std::string_view pair) {
@@ -143,16 +134,12 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
         return out;
     }
 
-    // Preserve literal full-pinyin prefixes (zh/ch/sh + vowel, len >= 3).
-    if (LooksLikeLiteralFullPinyin(raw_keys)) {
-        out.mode = ExpansionMode::Passthrough;
-        out.syllables.assign(raw_keys.data(), raw_keys.size());
-        out.letters = out.syllables;
-        return out;
-    }
-
     // Apply scheme alias mapping before syllable decoding so JDE pairs
     // (xo->xq, qo->qx, cl->cs, zl->zs) resolve consistently.
+    // Input is strictly interpreted under deterministic raw-shuangpin grammar:
+    //   1. 5-key aux query (valid 4-key shuangpin base + 1 aux letter) -> FullSyllables
+    //   2. Valid shuangpin pairs (or 1..3-key valid prefix) -> FullSyllables
+    //   3. Invalid shuangpin pairs or non-aux odd length >= 5 -> InitialsSentence
     const std::string mapped = aliases.MapFullCode(raw_keys);
     const ShuangpinDecoded decoded = DecodeShuangpin(mapped);
 

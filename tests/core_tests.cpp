@@ -270,6 +270,49 @@ void TestShuangpinAbbreviatedSentenceBridge() {
         EXPECT(exp.letters == "shishic");
     }
 
+    // R1 regression: sh/ch/zh are valid Xiaohe syllables (sang/cang/zang) and must
+    // follow deterministic raw-shuangpin grammar instead of heuristic passthrough.
+    {
+        const auto exp = ExpandForFullPinyin("shui", alias, true, 4);
+        EXPECT(exp.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp.letters == "sangshi");
+    }
+    {
+        const auto exp = ExpandForFullPinyin("chui", alias, true, 4);
+        EXPECT(exp.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp.letters == "cangshi");
+    }
+    {
+        const auto exp = ExpandForFullPinyin("zhui", alias, true, 4);
+        EXPECT(exp.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp.letters == "zangshi");
+    }
+    {
+        const auto exp = ExpandForFullPinyin("shjq", alias, true, 4);
+        EXPECT(exp.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp.letters == "sangjiu");
+    }
+    {
+        // sh/ch/zh-prefixed 5-code aux queries
+        const auto exp_s = ExpandForFullPinyin("shuic", alias, true, 4);
+        EXPECT(exp_s.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp_s.letters == "sangshic");
+
+        const auto exp_c = ExpandForFullPinyin("chuic", alias, true, 4);
+        EXPECT(exp_c.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp_c.letters == "cangshic");
+
+        const auto exp_z = ExpandForFullPinyin("zhuic", alias, true, 4);
+        EXPECT(exp_z.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp_z.letters == "zangshic");
+    }
+    {
+        // 3-key valid prefix "shi" (sh=sang + trailing initial i=ch) stays monotonic
+        const auto exp = ExpandForFullPinyin("shi", alias, true, 4);
+        EXPECT(exp.mode == ExpansionMode::FullSyllables);
+        EXPECT(exp.letters == "sangch");
+    }
+
     // Full-pinyin abbreviated sentences (简句)!
     {
         // "wjyglz" (我举一个例子): "yg" is not a valid Xiaohe pair -> InitialsSentence
@@ -294,12 +337,6 @@ void TestShuangpinAbbreviatedSentenceBridge() {
         const auto exp = ExpandForFullPinyin("bzd", alias, true, 4);
         EXPECT(exp.mode == ExpansionMode::InitialsSentence);
         EXPECT(exp.letters == "bzd");
-    }
-    {
-        // "shi" (literal full pinyin) -> Passthrough, must NOT become "sang'ch"
-        const auto exp = ExpandForFullPinyin("shi", alias, true, 4);
-        EXPECT(exp.mode == ExpansionMode::Passthrough);
-        EXPECT(exp.letters == "shi");
     }
 }
 

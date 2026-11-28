@@ -19,9 +19,8 @@ struct ShuangpinDecoded {
 
 enum class ExpansionMode {
     None,
-    FullSyllables,     // Valid double-pinyin pairs -> full pinyin (e.g. uiui -> shishi)
+    FullSyllables,     // Valid double-pinyin pairs -> full pinyin (e.g. uiui -> shishi, shui -> sangshi)
     InitialsSentence,  // Abbreviated sentence initials (e.g. wjyglz -> wjyglz, vyuma -> zhyshma)
-    Passthrough,       // Input already looks like literal full pinyin (e.g. shi, zhong)
 };
 
 struct PinyinExpansion {
