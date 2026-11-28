@@ -19,8 +19,7 @@ bool FileHasSize(const std::wstring& path, ULONGLONG expected) {
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attrs)) {
         return false;
     }
-    const ULONGLONG size =
-        (static_cast<ULONGLONG>(attrs.nFileSizeHigh) << 32) | attrs.nFileSizeLow;
+    const ULONGLONG size = (static_cast<ULONGLONG>(attrs.nFileSizeHigh) << 32) | attrs.nFileSizeLow;
     return size == expected;
 }
 
@@ -51,17 +50,18 @@ bool ExtractResource(int id, const std::wstring& path, unsigned bit, PayloadPath
     const BOOL ok = WriteFile(file, data, size, &written, nullptr);
     out.error = ok ? (written == size ? ERROR_SUCCESS : ERROR_WRITE_FAULT) : GetLastError();
     CloseHandle(file);
-    if (!out.error) out.extracted |= bit;
+    if (!out.error) {
+        out.extracted |= bit;
+    }
     return out.error == ERROR_SUCCESS;
 }
 
 }  // namespace
 
-bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
-                    PayloadPaths& out) {
+bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, PayloadPaths& out) {
     const std::wstring external_dll = app_dir + L"\\DoubaoTableHook.dll";
     if (FileExists(external_dll)) {
-        out.source = 1;
+        out.source = core::PayloadSource::SideBySide;
         out.payload_dir = app_dir;
         out.dll_path = external_dll;
         out.table_path = app_dir + L"\\code_table.txt";
@@ -70,7 +70,7 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
         return true;
     }
 
-    out.source = 2;
+    out.source = core::PayloadSource::SingleFile;
     wchar_t local_app_data[MAX_PATH];
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) {
@@ -81,8 +81,7 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
     wchar_t tag[64] = L"default";
     WIN32_FILE_ATTRIBUTE_DATA exe_attrs{};
     if (GetFileAttributesExW(exe_path.c_str(), GetFileExInfoStandard, &exe_attrs)) {
-        std::swprintf(tag, ARRAYSIZE(tag), L"%08lX%08lX",
-                      exe_attrs.ftLastWriteTime.dwHighDateTime,
+        std::swprintf(tag, ARRAYSIZE(tag), L"%08lX%08lX", exe_attrs.ftLastWriteTime.dwHighDateTime,
                       exe_attrs.ftLastWriteTime.dwLowDateTime);
     }
     const std::wstring payload = root + L"\\" + tag;
@@ -96,9 +95,10 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path,
     out.scheme_path = FileExists(app_dir + L"\\scheme.ini") ? (app_dir + L"\\scheme.ini")
                                                             : (payload + L"\\scheme.ini");
 
-    return ExtractResource(kResourceHookDll, out.dll_path, 1, out) &&
-           ExtractResource(kResourceCodeTable, out.table_path, 2, out) &&
-           ExtractResource(kResourceAux, out.aux_path, 4, out);
+    return ExtractResource(kResourceHookDll, out.dll_path, core::PayloadFileMask::kHookDll, out) &&
+           ExtractResource(kResourceCodeTable, out.table_path, core::PayloadFileMask::kCodeTable,
+                           out) &&
+           ExtractResource(kResourceAux, out.aux_path, core::PayloadFileMask::kAuxTable, out);
 }
 
 }  // namespace doubao_table::loader

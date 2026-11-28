@@ -28,11 +28,12 @@ public:
     void OfferFinalSnapshot(std::unique_ptr<DiagSnapshot> snapshot) noexcept;
     std::uint64_t Drops() const noexcept;
     std::uint32_t LastError() const noexcept;
-    int FlagState() const noexcept; // -1 before first observation, 0 absent, 1 present.
+    bool TraceFlagPresent() const noexcept;
     std::uint32_t FlagError() const noexcept;
     std::wstring Directory() const;
     void SetSessionPaths(std::shared_ptr<const core::DiagSessionPaths> paths);
     std::shared_ptr<const core::DiagSessionPaths> SessionPaths() const;
+
 private:
     struct State;
     std::shared_ptr<State> state_;

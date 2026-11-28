@@ -11,7 +11,7 @@
 namespace doubao_table::ipc {
 class ControlOwner;
 class ControlView;
-}
+}  // namespace doubao_table::ipc
 
 namespace doubao_table::common {
 
@@ -19,6 +19,7 @@ class DiagLastErrorGuard {
 public:
     DiagLastErrorGuard() noexcept : saved_(GetLastError()) {}
     ~DiagLastErrorGuard() { SetLastError(saved_); }
+
 private:
     DWORD saved_;
 };
@@ -33,7 +34,7 @@ constexpr std::uint64_t DiagCode(T value) noexcept {
 
 std::uint64_t QueryQpcNow() noexcept;
 std::uint64_t QpcElapsedUs(std::uint64_t start, std::uint64_t end,
-                            std::uint64_t frequency) noexcept;
+                           std::uint64_t frequency) noexcept;
 std::uint64_t ProcessCreationTime() noexcept;
 std::uint64_t DiagWindowId(std::uint64_t window, std::uint64_t session) noexcept;
 

@@ -57,11 +57,15 @@ private:
     static LRESULT CALLBACK HookProc(int code, WPARAM wparam, LPARAM lparam);
     LRESULT ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRUCT* event);
 
+    void ReportSlowCallback(std::uint64_t callback, std::uint64_t start, std::uint64_t local_end,
+                            std::uint64_t end, bool forwarded);
+    void HandleForegroundChange(HWND foreground, DWORD pid, DWORD tid);
     bool ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& event, core::RawReason& reason);
-    bool PostAction(UINT message, WPARAM wparam, LPARAM lparam, unsigned action, HWND foreground);
+    bool PostAction(UINT message, WPARAM wparam, LPARAM lparam, core::AsyncActionKind action,
+                    HWND foreground);
     void PublishRaw(core::RawReason reason, core::RawOperation operation, std::size_t before);
-    void NoteRaw(core::RawOperation operation, core::RawReason reason,
-                 std::size_t before, std::size_t after, bool published);
+    void NoteRaw(core::RawOperation operation, core::RawReason reason, std::size_t before,
+                 std::size_t after, bool published);
     void NoteDecision(core::RawReason reason, core::RawKey key, bool down, bool swallowed);
     unsigned KeyStateBits() const;
     std::uint64_t WindowToken(std::uint64_t window) const;

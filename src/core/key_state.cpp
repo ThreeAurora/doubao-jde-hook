@@ -15,12 +15,16 @@ RawKeyResult RawKeyState::Apply(RawBufferManager& raw, RawKeyEvent event, bool c
     }
 
     const bool ends_composition = event.key == RawKey::Space || event.key == RawKey::Enter ||
-        event.key == RawKey::Digit || event.key == RawKey::Escape || toggled_caps_lock;
+                                  event.key == RawKey::Digit || event.key == RawKey::Escape ||
+                                  toggled_caps_lock;
     if (!chinese || (event.down && ends_composition)) {
         ResetSelection();
-        const auto reason = !chinese ? RawReason::NotChinese :
-            (toggled_caps_lock ? RawReason::CapsLock :
-             (event.key == RawKey::Escape ? RawReason::Escape : RawReason::Commit));
+        const auto reason =
+            !chinese
+                ? RawReason::NotChinese
+                : (toggled_caps_lock
+                       ? RawReason::CapsLock
+                       : (event.key == RawKey::Escape ? RawReason::Escape : RawReason::Commit));
         return {raw.ClearActive() ? RawKeyEffect::Changed : RawKeyEffect::None, '\0', {}, reason};
     }
 
@@ -38,7 +42,9 @@ RawKeyResult RawKeyState::Apply(RawBufferManager& raw, RawKeyEvent event, bool c
     if (event.down && event.key == RawKey::Letter && !event.shortcut) {
         if (event.shift || caps_lock_) {
             ResetSelection();
-            return {raw.ClearActive() ? RawKeyEffect::Changed : RawKeyEffect::None, '\0', {},
+            return {raw.ClearActive() ? RawKeyEffect::Changed : RawKeyEffect::None,
+                    '\0',
+                    {},
                     RawReason::UppercaseSuppressed};
         }
         const bool pending = selection_pending_;
@@ -54,17 +60,26 @@ RawKeyResult RawKeyState::Apply(RawBufferManager& raw, RawKeyEvent event, bool c
 
     if (event.down && event.key == RawKey::Backspace) {
         const bool changed = raw.Backspace();
-        return {changed ? RawKeyEffect::Changed : RawKeyEffect::None, '\0', {},
+        return {changed ? RawKeyEffect::Changed : RawKeyEffect::None,
+                '\0',
+                {},
                 changed ? RawReason::Backspace : RawReason::EmptyBackspace};
     }
     if (!event.down && event.key == RawKey::Punctuation) {
-        return {raw.ClearActive() ? RawKeyEffect::Changed : RawKeyEffect::None, '\0', {},
+        return {raw.ClearActive() ? RawKeyEffect::Changed : RawKeyEffect::None,
+                '\0',
+                {},
                 RawReason::NonNavigationUp};
     }
     if (event.down && event.key == RawKey::Letter) {
-        return {RawKeyEffect::None, '\0', {}, event.shortcut ? RawReason::Modifier : RawReason::MaxKeys};
+        return {RawKeyEffect::None,
+                '\0',
+                {},
+                event.shortcut ? RawReason::Modifier : RawReason::MaxKeys};
     }
-    if (event.key == RawKey::Shift) return {RawKeyEffect::None, '\0', {}, RawReason::Shift};
+    if (event.key == RawKey::Shift) {
+        return {RawKeyEffect::None, '\0', {}, RawReason::Shift};
+    }
     return {};
 }
 

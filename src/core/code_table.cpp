@@ -35,18 +35,16 @@ bool CodeTable::LoadFromStream(std::istream& input) {
             continue;
         }
 
-        const auto separator = std::find_if(line.begin(), line.end(), [](unsigned char c) {
-            return std::isspace(c) != 0;
-        });
+        const auto separator = std::find_if(line.begin(), line.end(),
+                                            [](unsigned char c) { return std::isspace(c) != 0; });
         if (separator == line.begin() || separator == line.end()) {
             continue;
         }
 
         TableEntry entry;
         entry.code.assign(line.begin(), separator);
-        const auto text_begin = std::find_if_not(separator, line.end(), [](unsigned char c) {
-            return std::isspace(c) != 0;
-        });
+        const auto text_begin = std::find_if_not(
+            separator, line.end(), [](unsigned char c) { return std::isspace(c) != 0; });
         if (text_begin == line.end()) {
             continue;
         }
@@ -65,9 +63,8 @@ bool CodeTable::LoadFromStream(std::istream& input) {
             if (result.ec == std::errc{} &&
                 result.ptr == possible_weight.data() + possible_weight.size()) {
                 entry.weight = weight;
-                entry.text = common::TrimAscii(
-                    std::string_view(entry.text.data(),
-                                     static_cast<std::size_t>(last_space - entry.text.begin())));
+                entry.text = common::TrimAscii(std::string_view(
+                    entry.text.data(), static_cast<std::size_t>(last_space - entry.text.begin())));
             }
         }
         if (!entry.text.empty()) {
@@ -162,8 +159,9 @@ std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t li
                 (matches.size() == limit && !ranks_before(&*it, matches.back()))) {
                 continue;
             }
-            const auto duplicate = std::find_if(matches.begin(), matches.end(),
-                [&](const TableEntry* entry) { return entry->text == it->text; });
+            const auto duplicate =
+                std::find_if(matches.begin(), matches.end(),
+                             [&](const TableEntry* entry) { return entry->text == it->text; });
             if (duplicate != matches.end()) {
                 if (!ranks_before(&*it, *duplicate)) {
                     continue;

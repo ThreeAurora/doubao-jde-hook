@@ -15,7 +15,8 @@ HealthVerdict Classify(const HealthSnapshot& s, const HealthSnapshot& prev, bool
         return HealthVerdict::Unknown;
     }
     if (s.service_inventory_known && prev.service_inventory_known &&
-        (s.service_pid != prev.service_pid || s.service_creation_time != prev.service_creation_time)) {
+        (s.service_pid != prev.service_pid ||
+         s.service_creation_time != prev.service_creation_time)) {
         return HealthVerdict::ServiceChanged;
     }
     if (s.foreground_id != prev.foreground_id || s.ll_enters < prev.ll_enters ||
@@ -28,8 +29,9 @@ HealthVerdict Classify(const HealthSnapshot& s, const HealthSnapshot& prev, bool
         return HealthVerdict::LlSilent;
     }
     if (!s.service_inventory_known || !prev.service_inventory_known) {
-        return s.composition_active && s.non_empty_raw_publishes != prev.non_empty_raw_publishes ?
-            HealthVerdict::Unknown : HealthVerdict::Idle;
+        return s.composition_active && s.non_empty_raw_publishes != prev.non_empty_raw_publishes
+                   ? HealthVerdict::Unknown
+                   : HealthVerdict::Idle;
     }
     const auto plans = s.plan_count - prev.plan_count;
     const auto failed = s.failed_plans - prev.failed_plans;
@@ -45,7 +47,8 @@ HealthVerdict Classify(const HealthSnapshot& s, const HealthSnapshot& prev, bool
     if (!s.composition_active || s.non_empty_raw_publishes == prev.non_empty_raw_publishes) {
         return HealthVerdict::Idle;
     }
-    if (s.service_calls != prev.service_calls || s.service_local_entries != prev.service_local_entries ||
+    if (s.service_calls != prev.service_calls ||
+        s.service_local_entries != prev.service_local_entries ||
         s.candidate_ready_seq != prev.candidate_ready_seq) {
         return HealthVerdict::Healthy;
     }
@@ -73,8 +76,9 @@ HealthDecision DiagHealthEvaluator::Sample(const HealthSnapshot& current) noexce
     if (consecutive_ < UINT32_MAX) {
         ++consecutive_;
     }
-    const bool abnormal = verdict == HealthVerdict::PumpStall || verdict == HealthVerdict::LlSilent ||
-                          verdict == HealthVerdict::ServiceSilent || verdict == HealthVerdict::NoInsert;
+    const bool abnormal =
+        verdict == HealthVerdict::PumpStall || verdict == HealthVerdict::LlSilent ||
+        verdict == HealthVerdict::ServiceSilent || verdict == HealthVerdict::NoInsert;
     const auto reason = static_cast<unsigned>(verdict);
     const auto last = last_snapshot_[reason];
     const bool cooled = !snapshot_taken_[reason] ||

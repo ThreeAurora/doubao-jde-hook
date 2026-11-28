@@ -32,7 +32,7 @@ struct HealthSnapshot {
     bool service_observed = false;
     bool service_inventory_known = true;
     bool composition_active = false;
-    bool ll_expected = false; // Independent evidence of input, e.g. a Client key message.
+    bool ll_expected = false;  // Independent evidence of input, e.g. a Client key message.
 };
 
 struct HealthDecision {

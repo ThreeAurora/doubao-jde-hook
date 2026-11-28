@@ -30,11 +30,17 @@
 namespace doubao_table::service {
 namespace {
 
+using common::DiagCode;
 using core::DiagEventId;
 using core::DiagLevel;
-using core::SkipReason;
+using core::IntegrityObserver;
+using core::IntegrityResult;
+using core::IntegrityStage;
+using core::IpcReadSlot;
 using core::IpcReadStatus;
-using common::DiagCode;
+using core::LayoutVerifyStage;
+using core::ServicePrepareStage;
+using core::SkipReason;
 constexpr auto kFlight = core::kDiagFlagFlightOnly;
 
 void Emit(const ipc::ControlView& view, DiagEventId event, DiagLevel level,
@@ -67,7 +73,6 @@ std::filesystem::path g_table_path;
 std::filesystem::path g_aux_path;
 std::filesystem::path g_unified_path;
 std::filesystem::path g_scheme_path;
-
 
 std::mutex g_native_cache_mutex;
 std::string g_native_cache_code;
@@ -104,6 +109,10 @@ std::string NormalizeNativeCode(const target::NativeString<char>& raw) {
     return code;
 }
 
+constexpr unsigned kDictMainLoaded = 1u << 0;
+constexpr unsigned kDictAuxLoaded = 1u << 1;
+constexpr unsigned kDictIndexLoaded = 1u << 2;
+
 struct DictionaryState {
     unsigned loaded;
     std::size_t main_items;
@@ -112,15 +121,17 @@ struct DictionaryState {
 };
 
 DictionaryState ReadDictionaries() {
-    return {(g_table.loaded() ? 1u : 0u) | (g_aux.loaded() ? 2u : 0u) |
-            (g_unified.loaded() ? 4u : 0u), g_table.size(), g_aux.size(), g_unified.size()};
+    return {(g_table.loaded() ? kDictMainLoaded : 0u) | (g_aux.loaded() ? kDictAuxLoaded : 0u) |
+                (g_unified.loaded() ? kDictIndexLoaded : 0u),
+            g_table.size(), g_aux.size(), g_unified.size()};
 }
 
-void ReportDictionaries(const ipc::ControlView& view, DictionaryState state,
-                        std::uint64_t start, unsigned changes) {
-    Emit(view, DiagEventId::DictionaryState, (state.loaded & 1) ? DiagLevel::Info : DiagLevel::Warn,
-         {!!(state.loaded & 1), state.main_items, !!(state.loaded & 2), state.aux_items,
-          !!(state.loaded & 4), state.index_items,
+void ReportDictionaries(const ipc::ControlView& view, DictionaryState state, std::uint64_t start,
+                        unsigned changes) {
+    const bool main_loaded = (state.loaded & kDictMainLoaded) != 0;
+    Emit(view, DiagEventId::DictionaryState, main_loaded ? DiagLevel::Info : DiagLevel::Warn,
+         {main_loaded, state.main_items, (state.loaded & kDictAuxLoaded) != 0, state.aux_items,
+          (state.loaded & kDictIndexLoaded) != 0, state.index_items,
           common::QpcElapsedUs(start, common::QueryQpcNow(), view.qpc_frequency()), changes});
 }
 
@@ -129,30 +140,145 @@ void EnsureDictionariesLoaded(const ipc::ControlView& view) {
     const auto old = ReadDictionaries();
     const bool table_ok = g_table.ReloadIfChanged(g_table_path);
     const bool aux_ok = g_aux.ReloadIfChanged(g_aux_path);
+    namespace mask = core::DictionaryChangeMask;
     unsigned changes = 0;
     if (!g_unified_checked) {
         g_unified_checked = true;
         std::error_code error;
         if (!g_unified_path.empty() && std::filesystem::exists(g_unified_path, error)) {
-            changes |= g_unified.Load(g_unified_path) ? 1u : 2u;
+            changes |= g_unified.Load(g_unified_path) ? mask::kIndexLoaded : mask::kIndexLoadFailed;
         } else {
-            changes |= error ? 2u : 4u;
+            changes |= error ? mask::kIndexLoadFailed : mask::kIndexMissing;
         }
     }
     const auto now = ReadDictionaries();
-    if (old.main_items != now.main_items || old.loaded != now.loaded) changes |= 8;
-    if (old.aux_items != now.aux_items) changes |= 16;
-    const unsigned failures = (!table_ok ? 1u : 0u) | (!aux_ok ? 2u : 0u);
+    if (old.main_items != now.main_items || old.loaded != now.loaded) {
+        changes |= mask::kMainStateChanged;
+    }
+    if (old.aux_items != now.aux_items) {
+        changes |= mask::kAuxCountChanged;
+    }
+    const unsigned failures =
+        (!table_ok ? mask::kMainReloadFailed : 0u) | (!aux_ok ? mask::kAuxReloadFailed : 0u);
     static unsigned previous_failures = 0;
     if (failures != previous_failures) {
-        changes |= (failures << 5) | 128;
+        changes |= failures | mask::kReloadStatusChanged;
         previous_failures = failures;
     }
-    if (changes) ReportDictionaries(view, now, start, changes);
+    if (changes) {
+        ReportDictionaries(view, now, start, changes);
+    }
 }
 
+class CallbackDiagScope {
+public:
+    CallbackDiagScope(const ipc::ControlView& control, std::uint64_t callback_id,
+                      target::HookStrategy strategy, bool ipc_ready, const LONG& raw_seq,
+                      const std::uint64_t& generation)
+        : control_(control),
+          callback_id_(callback_id),
+          ipc_ready_(ipc_ready),
+          raw_seq_(raw_seq),
+          generation_(generation) {
+        const auto session = control_.session_id();
+        new_raw_ = session != state_.session || raw_seq_ != state_.raw_seq ||
+                   generation_ != state_.generation;
+        if (new_raw_) {
+            state_.session = session;
+            state_.raw_seq = raw_seq_;
+            state_.generation = generation_;
+            state_.reported_skips = 0;
+        }
+        if (new_raw_ || control_.trace_enabled()) {
+            const auto level =
+                ipc_ready_ ? (new_raw_ ? DiagLevel::Info : DiagLevel::Trace) : DiagLevel::Warn;
+            Emit(control_, DiagEventId::CandidateCallback, level,
+                 {callback_id_, DiagCode(strategy), false, true, ipc_ready_, DiagCode(raw_seq_),
+                  generation_, ServiceCreationTime()},
+                 kFlight);
+        }
+    }
+
+    bool NewRaw() const { return new_raw_; }
+
+    void ReportSkip(SkipReason reason, std::size_t length = 0,
+                    std::uint64_t read = core::kDiagNotRun) const {
+        const auto bit = 1u << static_cast<unsigned>(reason);
+        const bool first = (state_.reported_skips & bit) == 0;
+        state_.reported_skips |= bit;
+        if (!first && !control_.trace_enabled()) {
+            return;
+        }
+        const auto& status = control_.view_result();
+        const bool abnormal = reason == SkipReason::NoControl || reason == SkipReason::Unverified ||
+                              reason == SkipReason::SeqlockBusy;
+        Emit(control_, DiagEventId::CandidateSkip,
+             first ? (abnormal ? DiagLevel::Warn : DiagLevel::Info) : DiagLevel::Trace,
+             {DiagCode(reason), callback_id_, DiagCode(status.stage), status.error,
+              ipc_ready_ ? DiagCode(raw_seq_) : core::kDiagNa, generation_, length, read},
+             abnormal ? 0 : kFlight);
+    }
+
+    bool ObserveRawRead(const ipc::RawReadResult& snapshot, std::size_t length) const {
+        const auto status = snapshot.status;
+        const auto previous = state_.read_status;
+        const bool bad_read =
+            status == IpcReadStatus::BusyExhausted || status == IpcReadStatus::InvalidLength;
+        if ((status != previous && (bad_read || previous >= IpcReadStatus::BusyExhausted)) ||
+            control_.trace_enabled()) {
+            Emit(control_, DiagEventId::IpcReadResult,
+                 status == previous ? DiagLevel::Trace
+                                    : (bad_read ? DiagLevel::Warn : DiagLevel::Info),
+                 {DiagCode(IpcReadSlot::RawKeys), DiagCode(status), snapshot.attempts,
+                  DiagCode(snapshot.version), length, DiagCode(snapshot.seq)});
+        }
+        state_.read_status = status;
+        return bad_read;
+    }
+
+private:
+    struct ThreadState {
+        std::uint64_t session = core::kDiagNa;
+        LONG raw_seq = -1;
+        std::uint64_t generation = 0;
+        unsigned reported_skips = 0;
+        IpcReadStatus read_status = IpcReadStatus::Ok;
+    };
+    static thread_local ThreadState state_;
+
+    const ipc::ControlView& control_;
+    std::uint64_t callback_id_;
+    bool ipc_ready_;
+    const LONG& raw_seq_;
+    const std::uint64_t& generation_;
+    bool new_raw_;
+};
+
+thread_local CallbackDiagScope::ThreadState CallbackDiagScope::state_;
+
+struct CandidateReadyGuard {
+    ipc::ControlView& ctrl;
+    const std::string& key;
+    LONG seq;
+    std::uint64_t generation;
+    std::uint64_t id;
+    bool coherent;
+    SkipReason reason = SkipReason::None;
+    unsigned inserted = 0;
+    ~CandidateReadyGuard() {
+        {
+            std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
+            if (!ctrl.SetCandidateReady(key, seq)) {
+                return;
+            }
+        }
+        Emit(ctrl, DiagEventId::CandidateAck, DiagLevel::Info,
+             {id, DiagCode(seq), generation, DiagCode(reason), inserted, coherent}, kFlight);
+    }
+};
+
 void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t callback_id,
-                      unsigned strategy) {
+                      target::HookStrategy strategy) {
     ipc::ControlView control(ipc::ControlViewAccess::Service);
     common::ObserveDiagView(control, core::DiagRole::Service);
     const bool ipc_ready = static_cast<bool>(control);
@@ -162,50 +288,17 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
     }
     auto raw_seq = control.raw_seq();
     auto generation = control.composition_generation();
-    const auto session = control.session_id();
-    thread_local std::uint64_t last_session = core::kDiagNa;
-    thread_local LONG last_raw = -1;
-    thread_local std::uint64_t last_generation = 0;
-    thread_local unsigned reasons = 0;
-    const bool new_raw = session != last_session || raw_seq != last_raw ||
-                         generation != last_generation;
-    if (new_raw) {
-        last_session = session;
-        last_raw = raw_seq;
-        last_generation = generation;
-        reasons = 0;
-    }
-    if (new_raw || control.trace_enabled()) {
-        Emit(control, DiagEventId::CandidateCallback,
-             ipc_ready ? (new_raw ? DiagLevel::Info : DiagLevel::Trace) : DiagLevel::Warn,
-             {callback_id, strategy, 0, 1, ipc_ready, DiagCode(raw_seq), generation,
-              ServiceCreationTime()}, kFlight);
-    }
-    const auto skip = [&](SkipReason reason, std::size_t length = 0,
-                          std::uint64_t read = core::kDiagNotRun) {
-        const auto bit = 1u << static_cast<unsigned>(reason);
-        const bool first = !(reasons & bit);
-        reasons |= bit;
-        if (!first && !control.trace_enabled()) return;
-        const auto& status = control.view_result();
-        const bool abnormal = reason == SkipReason::NoControl || reason == SkipReason::Unverified ||
-                              reason == SkipReason::SeqlockBusy;
-        Emit(control, DiagEventId::CandidateSkip,
-             first ? (abnormal ? DiagLevel::Warn : DiagLevel::Info) : DiagLevel::Trace,
-             {DiagCode(reason), callback_id, DiagCode(status.stage), status.error,
-              ipc_ready ? DiagCode(raw_seq) : core::kDiagNa, generation, length, read},
-             abnormal ? 0 : kFlight);
-    };
+    CallbackDiagScope diagnostics(control, callback_id, strategy, ipc_ready, raw_seq, generation);
     if (!ipc_ready) {
-        skip(SkipReason::NoControl);
+        diagnostics.ReportSkip(SkipReason::NoControl);
         return;
     }
     if (!control.insert_enabled()) {
-        skip(SkipReason::InsertDisabled);
+        diagnostics.ReportSkip(SkipReason::InsertDisabled);
         return;
     }
     if (!g_profile.verified) {
-        skip(SkipReason::Unverified);
+        diagnostics.ReportSkip(SkipReason::Unverified);
         return;
     }
 
@@ -214,18 +307,7 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
     generation = snapshot.generation;
     const auto read_status = snapshot.status;
     std::string code = std::move(snapshot.text);
-    thread_local IpcReadStatus previous_status = IpcReadStatus::Ok;
-    const bool bad_read = read_status == IpcReadStatus::BusyExhausted ||
-                          read_status == IpcReadStatus::InvalidLength;
-    if ((read_status != previous_status && (bad_read || previous_status >= IpcReadStatus::BusyExhausted)) ||
-        control.trace_enabled()) {
-        Emit(control, DiagEventId::IpcReadResult,
-             read_status == previous_status ? DiagLevel::Trace :
-             (bad_read ? DiagLevel::Warn : DiagLevel::Info),
-             {0, DiagCode(read_status), snapshot.attempts, DiagCode(snapshot.version), code.size(),
-              DiagCode(raw_seq)});
-    }
-    previous_status = read_status;
+    const bool bad_read = diagnostics.ObserveRawRead(snapshot, code.size());
     std::size_t raw_size = 0;
     target::NativeString<char> local_raw;
     const target::NativeString<char>* raw = nullptr;
@@ -248,30 +330,15 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
     }
 
     if (code.empty() || !raw) {
-        skip(bad_read ? SkipReason::SeqlockBusy :
-             (code.empty() ? SkipReason::NoRaw : SkipReason::NoNativeInput),
-             code.size(), DiagCode(read_status));
+        diagnostics.ReportSkip(bad_read
+                                   ? SkipReason::SeqlockBusy
+                                   : (code.empty() ? SkipReason::NoRaw : SkipReason::NoNativeInput),
+                               code.size(), DiagCode(read_status));
         return;
     }
 
-    struct ReadyGuard {
-        ipc::ControlView& ctrl;
-        const std::string& key;
-        LONG seq;
-        std::uint64_t generation;
-        std::uint64_t id;
-        bool coherent;
-        SkipReason reason = SkipReason::None;
-        unsigned inserted = 0;
-        ~ReadyGuard() {
-            {
-                std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
-                if (!ctrl.SetCandidateReady(key, seq)) return;
-            }
-            Emit(ctrl, DiagEventId::CandidateAck, DiagLevel::Info,
-                 {id, DiagCode(seq), generation, DiagCode(reason), inserted, coherent}, kFlight);
-        }
-    } ready_guard{control, code, raw_seq, generation, callback_id, snapshot.coherent};
+    CandidateReadyGuard ready_guard{control,    code,        raw_seq,
+                                    generation, callback_id, snapshot.coherent};
 
     unsigned int page_size = 9;
     if (g_profile.has_page_size_field) {
@@ -317,12 +384,15 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
             {
                 std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
                 cache_seq = control.active_seq();
-                if (!control.SetCacheReady(native_code, cache_seq)) cache_seq = 0;
+                if (!control.SetCacheReady(native_code, cache_seq)) {
+                    cache_seq = 0;
+                }
             }
             if (cache_seq) {
                 Emit(control, DiagEventId::CacheAck, DiagLevel::Info,
                      {callback_id, DiagCode(raw_seq), generation, DiagCode(cache_seq), native_count,
-                      pool_count}, kFlight);
+                      pool_count},
+                     kFlight);
             }
         } else if (g_scheme.aux_enabled && code.size() == g_scheme.aux_base_len + 1) {
             const std::string native_base =
@@ -351,14 +421,16 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
         plan = pipeline.Evaluate(req);
     }
 
-    if (new_raw || control.trace_enabled()) {
-        Emit(control, DiagEventId::PipelineResult, new_raw ? DiagLevel::Info : DiagLevel::Trace,
+    if (diagnostics.NewRaw() || control.trace_enabled()) {
+        Emit(control, DiagEventId::PipelineResult,
+             diagnostics.NewRaw() ? DiagLevel::Info : DiagLevel::Trace,
              {callback_id, DiagCode(raw_seq), generation, plan.items.size(), native_count,
-              page_size, plan.aux_mode, plan.insert_index}, kFlight);
+              page_size, plan.aux_mode, plan.insert_index},
+             kFlight);
     }
     if (plan.items.empty()) {
         ready_guard.reason = SkipReason::NoPlan;
-        skip(ready_guard.reason, code.size(), DiagCode(read_status));
+        diagnostics.ReportSkip(ready_guard.reason, code.size(), DiagCode(read_status));
         return;
     }
 
@@ -367,9 +439,11 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
         native_begin && native_count > tl_last_insert_index &&
         native_begin[tl_last_insert_index] == tl_last_first_candidate) {
         ready_guard.reason = SkipReason::Dedup;
-        skip(ready_guard.reason, code.size(), DiagCode(read_status));
-        Emit(control, DiagEventId::CandidateDedup, new_raw ? DiagLevel::Info : DiagLevel::Trace,
-             {callback_id, DiagCode(raw_seq), tl_last_insert_index, 31}, kFlight);
+        diagnostics.ReportSkip(ready_guard.reason, code.size(), DiagCode(read_status));
+        Emit(control, DiagEventId::CandidateDedup,
+             diagnostics.NewRaw() ? DiagLevel::Info : DiagLevel::Trace,
+             {callback_id, DiagCode(raw_seq), tl_last_insert_index, core::CandidateDedupMask::kAll},
+             kFlight);
         return;
     }
 
@@ -413,43 +487,48 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
     }
 
     ready_guard.inserted = inserted;
-    if (inserted) control.MarkServiceInsert(static_cast<LONG>(inserted));
+    if (inserted) {
+        control.MarkServiceInsert(static_cast<LONG>(inserted));
+    }
     thread_local bool previous_insert_failure = false;
     const bool failed = !inserted;
     const bool insert_changed = failed != previous_insert_failure;
     previous_insert_failure = failed;
-    Emit(control, DiagEventId::CandidateInsertResult,
-         inserted ? DiagLevel::Info : DiagLevel::Warn,
+    Emit(control, DiagEventId::CandidateInsertResult, inserted ? DiagLevel::Info : DiagLevel::Warn,
          {callback_id, DiagCode(raw_seq), generation, plan.items.size(), invalid_utf8, build_failed,
-          inserted, plan.insert_index}, insert_changed ? 0 : kFlight);
+          inserted, plan.insert_index},
+         insert_changed ? 0 : kFlight);
 }
 
-void RecordSkippedCallback(std::uint64_t id, unsigned strategy, SkipReason reason) {
+void RecordSkippedCallback(std::uint64_t id, target::HookStrategy strategy, SkipReason reason) {
     // No additional IPC view for callbacks that previously skipped the pipeline.
     const LONG bit = 1L << static_cast<unsigned>(reason);
-    if ((InterlockedOr(&g_skipped_entries, bit) & bit) != 0) return;
+    if ((InterlockedOr(&g_skipped_entries, bit) & bit) != 0) {
+        return;
+    }
     common::BufferDiagEvent(core::DiagRole::Service, DiagEventId::CandidateCallback,
-                            DiagLevel::Info, {id, strategy, reason == SkipReason::Reentry,
-                                              reason != SkipReason::PagingOtherResult, core::kDiagNa,
-                                              core::kDiagNa, core::kDiagNa, ServiceCreationTime()});
-    common::BufferDiagEvent(core::DiagRole::Service, DiagEventId::CandidateSkip,
-                            DiagLevel::Info, {DiagCode(reason), id});
+                            DiagLevel::Info,
+                            {id, DiagCode(strategy), reason == SkipReason::Reentry,
+                             reason != SkipReason::PagingOtherResult, core::kDiagNa, core::kDiagNa,
+                             core::kDiagNa, ServiceCreationTime()});
+    common::BufferDiagEvent(core::DiagRole::Service, DiagEventId::CandidateSkip, DiagLevel::Info,
+                            {DiagCode(reason), id});
 }
 
 void OnCandidateBuilderDetour(const unsigned char* engine, const unsigned char* /*state*/) {
     const auto id = static_cast<std::uint64_t>(InterlockedIncrement64(&g_callback_entries));
-    const auto strategy = static_cast<unsigned>(target::HookStrategy::CandidateBuilderDetour);
+    const auto strategy = target::HookStrategy::CandidateBuilderDetour;
     if (tl_in_prepend) {
         RecordSkippedCallback(id, strategy, SkipReason::Reentry);
         return;
     }
-    PrependCodeTable(engine,
-                     const_cast<unsigned char*>(engine + g_profile.ranked_result_offset), id, strategy);
+    PrependCodeTable(engine, const_cast<unsigned char*>(engine + g_profile.ranked_result_offset),
+                     id, strategy);
 }
 
 std::size_t OnPagingCountCall(void* result, const unsigned char* engine) {
     const auto id = static_cast<std::uint64_t>(InterlockedIncrement64(&g_callback_entries));
-    const auto strategy = static_cast<unsigned>(target::HookStrategy::PagingCountCallPatch);
+    const auto strategy = target::HookStrategy::PagingCountCallPatch;
     if (tl_in_prepend) {
         RecordSkippedCallback(id, strategy, SkipReason::Reentry);
     } else if (result == engine + g_profile.ranked_result_offset) {
@@ -464,15 +543,16 @@ DWORD PrepareServiceHook(HMODULE hook_module, const unsigned char* image) {
     ipc::ControlView view(ipc::ControlViewAccess::Service);
     common::ObserveDiagView(view, core::DiagRole::Service);
     const auto start = common::QueryQpcNow();
-    const auto report = [&](unsigned stage, DWORD error, unsigned strategy) {
+    const auto report = [&](ServicePrepareStage stage, DWORD error, target::HookStrategy strategy) {
         Emit(view, DiagEventId::ServicePrepare, error ? DiagLevel::Error : DiagLevel::Info,
-             {stage, error, strategy, core::kDiagBuild,
+             {DiagCode(stage), error, DiagCode(strategy), core::kDiagBuild,
               common::QpcElapsedUs(start, common::QueryQpcNow(), view.qpc_frequency()),
               ServiceCreationTime()});
     };
     const std::wstring dir = common::ModuleDirectoryOf(hook_module);
     if (dir.empty()) {
-        report(1, ERROR_BAD_PATHNAME, 0);
+        report(ServicePrepareStage::ModuleDirectory, ERROR_BAD_PATHNAME,
+               target::HookStrategy::Unknown);
         return ERROR_BAD_PATHNAME;
     }
 
@@ -493,8 +573,11 @@ DWORD PrepareServiceHook(HMODULE hook_module, const unsigned char* image) {
 
     target::DoubaoProfile profile;
     if (!target::DetectProfileFromImage(image, profile)) {
-        report(2, ERROR_NOT_SUPPORTED, 0);
-        Emit(view, DiagEventId::LayoutVerify, DiagLevel::Error, {0, 0, 0, 0, ERROR_NOT_SUPPORTED});
+        report(ServicePrepareStage::DetectProfile, ERROR_NOT_SUPPORTED,
+               target::HookStrategy::Unknown);
+        Emit(view, DiagEventId::LayoutVerify, DiagLevel::Error,
+             {DiagCode(LayoutVerifyStage::None), false, DiagCode(target::HookStrategy::Unknown), 0,
+              ERROR_NOT_SUPPORTED});
         if (view) {
             target::ResolvedProfileSnapshot failed{};
             failed.pid = GetCurrentProcessId();
@@ -505,12 +588,12 @@ DWORD PrepareServiceHook(HMODULE hook_module, const unsigned char* image) {
     }
     target::LayoutObservation layout;
     const bool verified = target::ResolveAndVerifyLayout(image, profile, &layout);
-    const auto strategy = static_cast<unsigned>(profile.strategy);
+    const auto strategy = profile.strategy;
     Emit(view, DiagEventId::LayoutVerify, verified ? DiagLevel::Info : DiagLevel::Error,
-         {layout.stage, verified, strategy, layout.matches,
+         {DiagCode(layout.stage), verified, DiagCode(strategy), layout.matches,
           DiagCode(verified ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED)});
     if (!verified) {
-        report(3, ERROR_NOT_SUPPORTED, strategy);
+        report(ServicePrepareStage::VerifyLayout, ERROR_NOT_SUPPORTED, strategy);
         if (view) {
             target::ResolvedProfileSnapshot failed{};
             failed.pid = GetCurrentProcessId();
@@ -522,16 +605,18 @@ DWORD PrepareServiceHook(HMODULE hook_module, const unsigned char* image) {
     // A callback already in an older relay may still read these during reinstallation.
     g_native = target::BindNativeFunctions(image, profile);
     g_profile = profile;
-    report(0, ERROR_SUCCESS, strategy);
+    report(ServicePrepareStage::Ready, ERROR_SUCCESS, strategy);
     return ERROR_SUCCESS;
 }
 
 bool IsInstalledHookIntact(target::PatchObservation& check) {
-    if (!g_installed_relay) return false;
+    if (!g_installed_relay) {
+        return false;
+    }
     const auto site = reinterpret_cast<std::uintptr_t>(g_installed_site);
     const auto relay = reinterpret_cast<std::uintptr_t>(g_installed_relay);
     const auto read = [&](const void* address, unsigned char* bytes, std::size_t size,
-                          std::size_t& received, unsigned stage) {
+                          std::size_t& received, IntegrityStage stage) {
         check.stage = stage;
         SIZE_T read_bytes = 0;
         const BOOL ok = ReadProcessMemory(GetCurrentProcess(), address, bytes, size, &read_bytes);
@@ -540,33 +625,43 @@ bool IsInstalledHookIntact(target::PatchObservation& check) {
         return !check.error;
     };
     const auto verify_relay = [&](std::uintptr_t target_address) {
-        check.stage = 4;
+        check.stage = IntegrityStage::ResolveRelay;
         return target_address == relay;
     };
     std::uintptr_t target_address = 0;
     bool intact = false;
     if (g_profile.strategy == target::HookStrategy::CandidateBuilderDetour) {
-        unsigned char patch[5];
+        unsigned char patch[target::kDetourPatchSize];
         unsigned char prologue[target::kDetourRelayPrologue.size()];
-        if (!read(g_installed_site, patch, sizeof(patch), check.site_read, 2)) return false;
-        check.stage = 3;
+        if (!read(g_installed_site, patch, sizeof(patch), check.site_read,
+                  IntegrityStage::ReadSite)) {
+            return false;
+        }
+        check.stage = IntegrityStage::VerifySite;
         intact = target::ValidateDetourPatch(patch, sizeof(patch), site, target_address) &&
-            verify_relay(target_address) &&
-            read(g_installed_relay, prologue, sizeof(prologue), check.relay_read, 5) &&
-            target::MatchesDetourRelayPrologue(prologue, sizeof(prologue));
+                 verify_relay(target_address) &&
+                 read(g_installed_relay, prologue, sizeof(prologue), check.relay_read,
+                      IntegrityStage::VerifyRelay) &&
+                 target::MatchesDetourRelayPrologue(prologue, sizeof(prologue));
     } else {
-        unsigned char patch[8];
+        unsigned char patch[target::kPagingPatchSize];
         unsigned char prologue[target::kPagingRelayPrologue.size()];
-        if (!read(g_installed_site, patch, sizeof(patch), check.site_read, 2)) return false;
-        check.stage = 3;
+        if (!read(g_installed_site, patch, sizeof(patch), check.site_read,
+                  IntegrityStage::ReadSite)) {
+            return false;
+        }
+        check.stage = IntegrityStage::VerifySite;
         intact = target::ValidatePagingCallBlockPatch(
-            patch, site, g_profile.count_call_offset,
-            reinterpret_cast<std::uintptr_t>(g_native.candidate_count), target_address) &&
-            verify_relay(target_address) &&
-            read(g_installed_relay, prologue, sizeof(prologue), check.relay_read, 5) &&
-            target::MatchesPagingRelayPrologue(prologue);
+                     patch, site, g_profile.count_call_offset,
+                     reinterpret_cast<std::uintptr_t>(g_native.candidate_count), target_address) &&
+                 verify_relay(target_address) &&
+                 read(g_installed_relay, prologue, sizeof(prologue), check.relay_read,
+                      IntegrityStage::VerifyRelay) &&
+                 target::MatchesPagingRelayPrologue(prologue);
     }
-    if (intact) check.stage = 6;
+    if (intact) {
+        check.stage = IntegrityStage::Intact;
+    }
     return intact;
 }
 
@@ -600,7 +695,9 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
         common::ObserveDiagView(view, core::DiagRole::Service);
         Emit(view, DiagEventId::ServiceInstallResult, status ? DiagLevel::Error : DiagLevel::Info,
              {DiagCode(g_profile.strategy), status,
-              g_profile.strategy == target::HookStrategy::CandidateBuilderDetour ? 5u : 8u,
+              g_profile.strategy == target::HookStrategy::CandidateBuilderDetour
+                  ? target::kDetourPatchSize
+                  : target::kPagingPatchSize,
               common::QpcElapsedUs(start, common::QueryQpcNow(), view.qpc_frequency()),
               g_installed_relay != nullptr, DiagCode(stage)});
         if (view) {
@@ -642,21 +739,32 @@ DWORD EnsureServiceHook(HMODULE hook_module) {
         view.SetServiceHookResult(static_cast<LONG>(value));
         return value;
     };
-    if (!IsImeServiceProcess()) return publish(ERROR_NOT_SUPPORTED);
+    if (!IsImeServiceProcess()) {
+        return publish(ERROR_NOT_SUPPORTED);
+    }
     std::lock_guard<std::mutex> lock(g_install_mutex);
     target::PatchObservation check;
     const bool intact = IsInstalledHookIntact(check);
-    static int previous = -1;
-    const auto outcome = intact ? 1 : (g_installed_relay ? 2 : 0);
+    static auto previous = IntegrityResult::Count;
+    const auto outcome =
+        intact ? IntegrityResult::Ok
+               : (g_installed_relay ? IntegrityResult::Mismatch : IntegrityResult::NotChecked);
     if (previous != outcome || view.trace_enabled()) {
         Emit(view, DiagEventId::ServiceIntegrity,
-             previous == outcome ? DiagLevel::Trace : (outcome == 2 ? DiagLevel::Warn : DiagLevel::Info),
+             previous == outcome
+                 ? DiagLevel::Trace
+                 : (outcome == IntegrityResult::Mismatch ? DiagLevel::Warn : DiagLevel::Info),
              {DiagCode(g_profile.strategy), intact,
-              g_profile.strategy == target::HookStrategy::CandidateBuilderDetour ? 5u : 8u,
-              check.stage, check.error, check.site_read, 0, check.relay_read});
+              g_profile.strategy == target::HookStrategy::CandidateBuilderDetour
+                  ? target::kDetourPatchSize
+                  : target::kPagingPatchSize,
+              DiagCode(check.stage), check.error, check.site_read,
+              DiagCode(IntegrityObserver::Service), check.relay_read});
         previous = outcome;
     }
-    if (intact) return publish(ERROR_SUCCESS);
+    if (intact) {
+        return publish(ERROR_SUCCESS);
+    }
     return publish(InitializeServiceHook(hook_module));
 }
 

@@ -24,11 +24,12 @@ struct ExternalResetEvent {
 };
 
 enum class ResetOutcome {
-    IgnoredDuplicate,   // seq <= consumed_reset_seq (no state or generation change)
+    IgnoredDuplicate,  // seq <= consumed_reset_seq (no state or generation change)
     IgnoredStaleGeneration,
     ClearedActive,      // target matched active foreground slot; publish the cleared raw
     ClearedBackground,  // target matched a background slot; active foreground untouched
     RecordedPending,    // target slot did not exist yet; saved for future activation
+    Count,
 };
 
 struct RawResetChange {
@@ -63,7 +64,8 @@ public:
 
     // Consume an external reset request from Client Hook.
     // Separates target slot clearing from active foreground publishing.
-    ResetOutcome ConsumeExternalReset(const ExternalResetEvent& ev, RawResetChange* change = nullptr);
+    ResetOutcome ConsumeExternalReset(const ExternalResetEvent& ev,
+                                      RawResetChange* change = nullptr);
 
     bool AppendLetter(char lower_letter);
     bool Backspace();
@@ -83,7 +85,8 @@ public:
     std::int32_t ActiveSequence() const;
 
 private:
-    RawWindowSlot& SlotFor(std::uint32_t pid, std::uint64_t window_id, RawSlotChange* change = nullptr);
+    RawWindowSlot& SlotFor(std::uint32_t pid, std::uint64_t window_id,
+                           RawSlotChange* change = nullptr);
     const RawWindowSlot* FindSlot(std::uint32_t pid, std::uint64_t window_id) const;
     void ConsumePendingFor(RawWindowSlot& slot, RawSlotChange* change);
 

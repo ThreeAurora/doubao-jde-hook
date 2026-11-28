@@ -22,9 +22,11 @@
 #include <memory>
 #include <cassert>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1130,7 +1132,7 @@ void TestDiagTransport() {
         unsigned received = 0;
         pool->VisitSlots([&](DiagSlot& slot) {
             DiagEvent copy{};
-            if (DiagSlots<512>::TryPop(slot, copy)) {
+            if (DiagTransportPool::TryPop(slot, copy)) {
                 EXPECT(copy.producer_seq == i);
                 ++received;
             }
@@ -1141,17 +1143,21 @@ void TestDiagTransport() {
     delayed.event = MakeTestEvent(DiagRole::Client, 4400);
     diag_atomic::Store(delayed.state, Ready);
     DiagEvent completed{};
-    EXPECT(DiagSlots<512>::TryPop(delayed, completed));
+    EXPECT(DiagTransportPool::TryPop(delayed, completed));
     EXPECT(completed.producer_seq == 4400);
     EXPECT(diag_atomic::Load(delayed.state) == Free);
     EXPECT(pool->normal.Drops() == 0);
 
-    for (auto& slot : pool->normal.slots) diag_atomic::Store(slot.state, Writing);
+    for (auto& slot : pool->normal.slots) {
+        diag_atomic::Store(slot.state, Writing);
+    }
     EXPECT(!pool->TryPush(MakeTestEvent(DiagRole::Service, 2)));
     auto warning = MakeTestEvent(DiagRole::Service, 3);
     warning.level = DiagLevel::Warn;
     EXPECT(pool->TryPush(warning));
-    for (auto& slot : pool->priority.slots) diag_atomic::Store(slot.state, Writing);
+    for (auto& slot : pool->priority.slots) {
+        diag_atomic::Store(slot.state, Writing);
+    }
     EXPECT(!pool->TryPush(warning));
     EXPECT(pool->normal.Drops() == 1);
     EXPECT(pool->priority.Drops() == 1);
@@ -1167,14 +1173,18 @@ void TestDiagTransportConcurrent() {
     std::vector<std::thread> threads;
     for (unsigned i = 0; i < producers; ++i) {
         threads.emplace_back([&, i] {
-            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
             for (unsigned k = 0; k < per_producer; ++k) {
                 const auto id = i * per_producer + k;
                 auto event = MakeTestEvent(static_cast<DiagRole>(i % 3), id);
                 event.level = i % 2 ? DiagLevel::Warn : DiagLevel::Info;
                 event.pid = i + 100;
                 event.args[7] = event.session_id ^ (id * 347u) ^ event.pid;
-                if (pool->TryPush(event)) accepted.fetch_add(1, std::memory_order_relaxed);
+                if (pool->TryPush(event)) {
+                    accepted.fetch_add(1, std::memory_order_relaxed);
+                }
             }
             finished.fetch_add(1, std::memory_order_release);
         });
@@ -1184,7 +1194,9 @@ void TestDiagTransportConcurrent() {
     const auto drain = [&] {
         pool->VisitSlots([&](DiagSlot& slot) {
             DiagEvent event{};
-            if (!DiagSlots<512>::TryPop(slot, event)) return;
+            if (!DiagTransportPool::TryPop(slot, event)) {
+                return;
+            }
             const auto id = event.producer_seq;
             EXPECT(id < visited.size());
             EXPECT(!visited[id]);
@@ -1201,7 +1213,9 @@ void TestDiagTransportConcurrent() {
         drain();
         std::this_thread::yield();
     }
-    for (auto& thread : threads) thread.join();
+    for (auto& thread : threads) {
+        thread.join();
+    }
     drain();
     EXPECT(count != 0);
     EXPECT(count == accepted.load());
@@ -1222,11 +1236,12 @@ void TestFlightRecorder() {
     const auto frozen = recorder->Freeze();
     EXPECT(frozen.size() == FlightRecorder::kCapacity);
     EXPECT(recorder->Overwritten() == 4096);
-    EXPECT(std::is_sorted(frozen.begin(), frozen.end(), [](const auto& a, const auto& b) {
-        return a.qpc_ticks < b.qpc_ticks;
-    }));
+    EXPECT(std::is_sorted(frozen.begin(), frozen.end(),
+                          [](const auto& a, const auto& b) { return a.qpc_ticks < b.qpc_ticks; }));
     std::array<unsigned, 3> counts{};
-    for (const auto& event : frozen) ++counts[static_cast<unsigned>(event.role)];
+    for (const auto& event : frozen) {
+        ++counts[static_cast<unsigned>(event.role)];
+    }
     EXPECT(counts[0] == 4096 && counts[1] == 2048 && counts[2] == 2048);
     EXPECT(frozen.front().role == DiagRole::Loader && frozen.front().qpc_ticks == 1);
     EXPECT(frozen.back().role == DiagRole::Client && frozen.back().producer_seq == 18431);
@@ -1252,10 +1267,11 @@ void TestDiagFormat() {
     event.args[7] = 1;
     const DiagClock clock{10, 1000000, 0};
     const auto line = FormatDiagEvent(event, clock);
-    EXPECT(line == "1970-01-01T00:00:00.000011Z qpc_us=11 session=91 pid=100 tid=101 started=0 "
-                   "role=loader level=INFO event=raw_change seq=20 cfg=2 deferred=1 op=clear "
-                   "reason=external_reset window_id=27 len_before=18 len_after=0 gen=64 "
-                   "raw_seq=72 published=1\n");
+    EXPECT(line ==
+           "1970-01-01T00:00:00.000011Z qpc_us=11 session=91 pid=100 tid=101 started=0 "
+           "role=loader level=INFO event=raw_change seq=20 cfg=2 deferred=1 op=clear "
+           "reason=external_reset window_id=27 len_before=18 len_after=0 gen=64 "
+           "raw_seq=72 published=1\n");
     DiagManifest manifest{};
     manifest.clock = clock;
     manifest.observed_roles = 5;
@@ -1281,6 +1297,75 @@ void TestDiagFormat() {
     EXPECT(failure.find("ipc_stage=na win32_error=4294967295") != std::string::npos);
     EXPECT(failure.find("read_status=not_run") != std::string::npos);
     EXPECT(FormatDiagUtc(-1) == "1969-12-31T23:59:59.999999Z");
+}
+
+void TestDiagCategoryNames() {
+    const DiagClock clock{10, 1000000, 0};
+    auto event = MakeTestEvent(DiagRole::Loader, 20);
+    const auto expect_field = [&](DiagEventId id, std::size_t slot, auto value,
+                                  std::string_view field) {
+        event.event_id = id;
+        std::fill(std::begin(event.args), std::end(event.args), kDiagNa);
+        event.args[slot] = static_cast<std::uint64_t>(value);
+        const auto line = FormatDiagEvent(event, clock);
+        EXPECT(line.find(field) != std::string::npos);
+    };
+    expect_field(DiagEventId::LoaderOperation, 0, LoaderOperationKind::UnloadStaleClient,
+                 " operation=unload_stale_client ");
+    expect_field(DiagEventId::LoaderOperation, 0, LoaderOperationKind::StartDiagnostics,
+                 " operation=start_diagnostics ");
+    expect_field(DiagEventId::LoaderOperation, 0, 7u, " operation=unknown ");
+    expect_field(DiagEventId::ServiceAttempt, 2, ServiceAttemptResult::Aborted, " result=aborted ");
+    expect_field(DiagEventId::ServiceHealthCheck, 4, ServiceContractSource::FileProfile,
+                 " contract_source=file_profile ");
+    expect_field(DiagEventId::ServiceRecovery, 5, ServiceRecoveryStage::TerminateService,
+                 " stage=terminate_service\n");
+    expect_field(DiagEventId::LlLifecycle, 0, LlLifecycleOp::Uninstall, " op=uninstall ");
+    expect_field(DiagEventId::IpcReadResult, 0, IpcReadSlot::CandidateReadyCode,
+                 " slot=candidate_ready ");
+    expect_field(DiagEventId::IpcReadResult, 0, kDiagNa, " slot=na ");
+    expect_field(DiagEventId::IpcReadResult, 0, UINT32_MAX, " slot=unknown ");
+    expect_field(DiagEventId::PumpTick, 1, PumpStage::RefreshCodeTable,
+                 " stage=refresh_code_table ");
+    expect_field(DiagEventId::PumpGap, 1, PumpStage::DispatchAction, " stage=dispatch_action ");
+    expect_field(DiagEventId::SettingsEffective, 1, SettingsSource::TrayOff, " source=tray_off ");
+    expect_field(DiagEventId::SelectionDecision, 0, SelectionRoute::Native, " route=native ");
+    expect_field(DiagEventId::AsyncAction, 0, AsyncActionKind::PageKey, " action=page_key ");
+    expect_field(DiagEventId::SyntheticInput, 0, SyntheticActionKind::FlushLiteral,
+                 " action=flush_literal ");
+    expect_field(DiagEventId::ImeProbe, 2, ImeConversionResult::Native, " imm=native ");
+    expect_field(DiagEventId::ImeProbe, 7, ImeProbeSource::KeyboardLayout,
+                 " source=keyboard_layout\n");
+    expect_field(DiagEventId::ServicePrepare, 0, ServicePrepareStage::DetectProfile,
+                 " stage=detect_profile ");
+    expect_field(DiagEventId::LayoutVerify, 0, LayoutVerifyStage::InputState,
+                 " stage=input_state ");
+    expect_field(DiagEventId::LayoutVerify, 2, HookStrategy::CandidateBuilderDetour,
+                 " strategy=candidate_builder_detour ");
+    expect_field(DiagEventId::ServiceInstallResult, 5, ServiceInstallStage::CompareOriginal,
+                 " stage=compare_original\n");
+    expect_field(DiagEventId::ServiceIntegrity, 3, IntegrityStage::VerifySite,
+                 " stage=verify_site ");
+    expect_field(DiagEventId::ServiceIntegrity, 6, IntegrityObserver::Loader, " observer=loader ");
+    expect_field(DiagEventId::ClientRegistration, ClientRegistrationArgs::kResult,
+                 ClientRegResult::Registered, " result=registered ");
+    expect_field(DiagEventId::ClientMessage, 0, ClientMessageClass::ImeEndComposition,
+                 " message_class=ime_end_composition ");
+    expect_field(DiagEventId::ClientInterfaceState, 3, ClientInterfaceStage::RestoreProtect,
+                 " stage=restore_protect ");
+    expect_field(DiagEventId::ClientUninstall, 3, ClientUninstallSource::LoaderShutdown,
+                 " source=loader_shutdown ");
+    expect_field(DiagEventId::CompositionProbe, 2, TsfProbeStage::GetFocus,
+                 " tsf_stage=get_focus ");
+    expect_field(DiagEventId::RawDecision, 1, RawKey::Digit, " key_class=digit ");
+    expect_field(DiagEventId::BridgeKeyResult, 0, BridgeRoute::CancelEmptyRaw,
+                 " route=cancel_empty_raw ");
+    expect_field(DiagEventId::BridgeEcho, 3, BridgeEchoSource::BridgeSession,
+                 " source=bridge_session ");
+    expect_field(DiagEventId::BridgeSessionReset, 1, BridgeResetReason::CompositionEnded,
+                 " reason=composition_ended ");
+
+    EXPECT(FormatDiagManifest({}).find(" protocol=8 ") != std::string::npos);
 }
 
 void TestDiagHealth() {
@@ -1372,6 +1457,7 @@ int main() {
     TestDiagTransportConcurrent();
     TestFlightRecorder();
     TestDiagFormat();
+    TestDiagCategoryNames();
     TestDiagHealth();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";
     return 0;

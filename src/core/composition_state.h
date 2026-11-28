@@ -4,10 +4,14 @@
 
 namespace doubao_table::core {
 
-enum class CompositionProbeState { Active, Inactive, Unknown };
+enum class CompositionProbeState {
+    Active,
+    Inactive,
+    Unknown
+};
 
 constexpr CompositionProbeState MergeCompositionProbes(CompositionProbeState tsf,
-                                                        CompositionProbeState imm) {
+                                                       CompositionProbeState imm) {
     if (tsf == CompositionProbeState::Active || imm == CompositionProbeState::Active) {
         return CompositionProbeState::Active;
     }

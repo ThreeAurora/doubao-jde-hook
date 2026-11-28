@@ -16,13 +16,23 @@ constexpr ULONG_PTR kSyntheticKeyTag = 0x4442484B45595638ULL;  // DBHKEYV8
 constexpr UINT kMsgImeResult = WM_APP + 9;
 constexpr UINT kMsgSetBridgeMode = WM_APP + 10;
 
-using core::DiagEventId;
-using core::DiagLevel;
-using core::RawReason;
-using core::RawOperation;
 using common::DiagCode;
 using common::EmitDiagEvent;
+using core::AsyncActionKind;
+using core::DiagEventId;
+using core::DiagLevel;
+using core::ImeConversionResult;
+using core::ImeProbeSource;
+using core::IpcReadSlot;
+using core::LlLifecycleOp;
+using core::RawOperation;
+using core::RawReason;
+using core::SelectionRoute;
+using core::SyntheticActionKind;
 constexpr auto kFlight = core::kDiagFlagFlightOnly;
+constexpr std::uint64_t kSlowCallbackWarnUs = 15000;
+constexpr std::uint64_t kSlowCallbackErrorUs = 50000;
+constexpr std::uint64_t kSlowCallbackSummaryPeriodMs = 1000;
 
 thread_local KeyboardProcessor* g_active_processor = nullptr;
 
@@ -30,9 +40,7 @@ struct DirectCommit {
     std::string text;
 };
 
-std::uint64_t HwndId(HWND window) {
-    return reinterpret_cast<std::uintptr_t>(window);
-}
+std::uint64_t HwndId(HWND window) { return reinterpret_cast<std::uintptr_t>(window); }
 
 struct SyntheticResult {
     unsigned requested = 0;
@@ -43,16 +51,18 @@ struct SyntheticResult {
         ++requested;
         const UINT result = SendInput(1, &input, sizeof(input));
         sent += result;
-        if (!result) error = GetLastError();
+        if (!result) {
+            error = GetLastError();
+        }
         return result != 0;
     }
 };
 
-void ReportSynthetic(const ipc::ControlOwner* control, unsigned action,
+void ReportSynthetic(const ipc::ControlOwner* control, SyntheticActionKind action,
                      const SyntheticResult& result, std::uint64_t start) {
     EmitDiagEvent(control, DiagEventId::SyntheticInput,
                   result.sent == result.requested ? DiagLevel::Info : DiagLevel::Warn,
-                  {action, result.requested, result.sent, result.error,
+                  {DiagCode(action), result.requested, result.sent, result.error,
                    common::QpcElapsedUs(start, common::QueryQpcNow(), control->qpc_frequency())},
                   result.sent == result.requested ? kFlight : 0);
 }
@@ -99,12 +109,20 @@ bool ChineseFromLayout(HKL layout) {
 // the tray, where a slow foreground application cannot delay the LL hook.
 struct ImeResult {
     bool chinese;
-    unsigned imm;
-    unsigned window;
-    unsigned message;
+    ImeConversionResult imm;
+    bool window;
+    ImeConversionResult message;
     DWORD error;
-    unsigned source;
+    ImeProbeSource source;
 };
+
+ImeConversionResult ClassifyConversion(bool queried, DWORD_PTR conversion) {
+    if (!queried) {
+        return ImeConversionResult::Failed;
+    }
+    return (conversion & IME_CMODE_NATIVE) != 0 ? ImeConversionResult::Native
+                                                : ImeConversionResult::Alphanumeric;
+}
 
 ImeResult ProbeChineseInputNow(HWND window) {
     ImeResult result{};
@@ -114,10 +132,10 @@ ImeResult ProbeChineseInputNow(HWND window) {
         DWORD sentence = 0;
         const BOOL queried = ImmGetConversionStatus(context, &conversion, &sentence);
         ImmReleaseContext(window, context);
-        result.imm = queried ? ((conversion & IME_CMODE_NATIVE) ? 3 : 2) : 1;
-        if (result.imm == 3) {
+        result.imm = ClassifyConversion(queried != FALSE, conversion);
+        if (result.imm == ImeConversionResult::Native) {
             result.chinese = true;
-            result.source = 1;
+            result.source = ImeProbeSource::Imm;
             return result;
         }
     }
@@ -129,16 +147,16 @@ ImeResult ProbeChineseInputNow(HWND window) {
         const LRESULT res = SendMessageTimeoutW(ime_window, WM_IME_CONTROL, 0x0001, 0,
                                                 SMTO_ABORTIFHUNG, 40, &conversion);
         result.error = res ? ERROR_SUCCESS : GetLastError();
-        result.message = res ? ((conversion & IME_CMODE_NATIVE) ? 3 : 2) : 1;
-        if (result.message == 3) {
+        result.message = ClassifyConversion(res != 0, conversion);
+        if (result.message == ImeConversionResult::Native) {
             result.chinese = true;
-            result.source = 2;
+            result.source = ImeProbeSource::ImeWindow;
             return result;
         }
     }
     const DWORD thread = GetWindowThreadProcessId(window, nullptr);
     result.chinese = ChineseFromLayout(thread ? GetKeyboardLayout(thread) : nullptr);
-    result.source = thread ? 3 : 4;
+    result.source = thread ? ImeProbeSource::KeyboardLayout : ImeProbeSource::DefaultLayout;
     return result;
 }
 
@@ -151,7 +169,9 @@ core::RawKey ClassifyKey(DWORD key) {
         return RawKey::Digit;
     }
     switch (key) {
-        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+        case VK_SHIFT:
+        case VK_LSHIFT:
+        case VK_RSHIFT:
             return RawKey::Shift;
         case VK_CAPITAL:
             return RawKey::CapsLock;
@@ -163,12 +183,28 @@ core::RawKey ClassifyKey(DWORD key) {
             return RawKey::Backspace;
         case VK_ESCAPE:
             return RawKey::Escape;
-        case VK_TAB: case VK_NUMLOCK: case VK_SCROLL:
-        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
-        case VK_PRIOR: case VK_NEXT: case VK_HOME: case VK_END:
-        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-        case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_LWIN: case VK_RWIN:
-        case VK_OEM_PLUS: case VK_OEM_1: case VK_OEM_7:
+        case VK_TAB:
+        case VK_NUMLOCK:
+        case VK_SCROLL:
+        case VK_LEFT:
+        case VK_RIGHT:
+        case VK_UP:
+        case VK_DOWN:
+        case VK_PRIOR:
+        case VK_NEXT:
+        case VK_HOME:
+        case VK_END:
+        case VK_CONTROL:
+        case VK_LCONTROL:
+        case VK_RCONTROL:
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU:
+        case VK_LWIN:
+        case VK_RWIN:
+        case VK_OEM_PLUS:
+        case VK_OEM_1:
+        case VK_OEM_7:
             return RawKey::Other;
         default:
             return RawKey::Punctuation;
@@ -190,16 +226,15 @@ KeyboardProcessor::KeyboardProcessor(const core::Scheme& scheme,
     RefreshCodeTable();
 }
 
-KeyboardProcessor::~KeyboardProcessor() {
-    UninstallHook();
-}
+KeyboardProcessor::~KeyboardProcessor() { UninstallHook(); }
 
 bool KeyboardProcessor::InstallHook(HWND async_window, DWORD& error) {
     async_window_ = async_window;
     hook_ready_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!hook_ready_) {
         error = GetLastError();
-        EmitDiagEvent(control_, DiagEventId::LlLifecycle, DiagLevel::Error, {0, 0, error});
+        EmitDiagEvent(control_, DiagEventId::LlLifecycle, DiagLevel::Error,
+                      {DiagCode(LlLifecycleOp::CreateReadyEvent), false, error});
         return false;
     }
     stop_requested_.store(false, std::memory_order_relaxed);
@@ -210,9 +245,8 @@ bool KeyboardProcessor::InstallHook(HWND async_window, DWORD& error) {
     } else {
         error = GetLastError();
     }
-    EmitDiagEvent(control_, DiagEventId::LlLifecycle,
-                  error ? DiagLevel::Error : DiagLevel::Info,
-                  {1, !error, error, hook_thread_id_});
+    EmitDiagEvent(control_, DiagEventId::LlLifecycle, error ? DiagLevel::Error : DiagLevel::Info,
+                  {DiagCode(LlLifecycleOp::Install), !error, error, hook_thread_id_});
     CloseHandle(hook_ready_);
     hook_ready_ = nullptr;
     if (error != ERROR_SUCCESS) {
@@ -261,9 +295,9 @@ DWORD WINAPI KeyboardProcessor::HookThreadProc(LPVOID param) {
         self.ReleaseAliasKey();
         const BOOL removed = UnhookWindowsHookEx(hook);
         const DWORD error = removed ? ERROR_SUCCESS : GetLastError();
-        EmitDiagEvent(self.control_, DiagEventId::LlLifecycle,
-                      removed ? DiagLevel::Info : DiagLevel::Warn,
-                      {2, removed != FALSE, error, GetCurrentThreadId()});
+        EmitDiagEvent(
+            self.control_, DiagEventId::LlLifecycle, removed ? DiagLevel::Info : DiagLevel::Warn,
+            {DiagCode(LlLifecycleOp::Uninstall), removed != FALSE, error, GetCurrentThreadId()});
     }
     g_active_processor = nullptr;
     return 0;
@@ -271,8 +305,8 @@ DWORD WINAPI KeyboardProcessor::HookThreadProc(LPVOID param) {
 
 LRESULT CALLBACK KeyboardProcessor::HookProc(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION && g_active_processor) {
-        return g_active_processor->ProcessKey(
-            code, wparam, reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam));
+        return g_active_processor->ProcessKey(code, wparam,
+                                              reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam));
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
@@ -281,40 +315,49 @@ std::uint64_t KeyboardProcessor::WindowToken(std::uint64_t window) const {
     return common::DiagWindowId(window, control_ ? control_->session_id() : 0);
 }
 
-void KeyboardProcessor::NoteRaw(RawOperation operation, RawReason reason,
-                               std::size_t before, std::size_t after, bool published) {
-    EmitDiagEvent(control_, DiagEventId::RawChange, DiagLevel::Info,
-                  {DiagCode(operation), DiagCode(reason), WindowToken(raw_buffer_.ActiveWindow()),
-                   before, after, raw_buffer_.Generation(), DiagCode(raw_buffer_.ActiveSequence()),
-                   published}, kFlight);
+void KeyboardProcessor::NoteRaw(RawOperation operation, RawReason reason, std::size_t before,
+                                std::size_t after, bool published) {
+    EmitDiagEvent(
+        control_, DiagEventId::RawChange, DiagLevel::Info,
+        {DiagCode(operation), DiagCode(reason), WindowToken(raw_buffer_.ActiveWindow()), before,
+         after, raw_buffer_.Generation(), DiagCode(raw_buffer_.ActiveSequence()), published},
+        kFlight);
 }
 
 void KeyboardProcessor::PublishRaw(RawReason reason, RawOperation operation, std::size_t before) {
     const auto raw = raw_buffer_.ActiveView();
     if (control_) {
-        raw_buffer_.SetActiveSequence(control_->PublishRawKeys(
-            raw, raw_buffer_.Generation(), raw_buffer_.ActivePid(),
-            foreground_tid_, raw_buffer_.ActiveWindow()));
+        raw_buffer_.SetActiveSequence(
+            control_->PublishRawKeys(raw, raw_buffer_.Generation(), raw_buffer_.ActivePid(),
+                                     foreground_tid_, raw_buffer_.ActiveWindow()));
     }
-    if (operation != RawOperation::Publish) NoteRaw(operation, reason, before, raw.size(), !!control_);
-    NoteRaw(RawOperation::Publish, reason, published_length_, raw.size(), !!control_);
+    if (operation != RawOperation::Publish) {
+        NoteRaw(operation, reason, before, raw.size(), control_ != nullptr);
+    }
+    NoteRaw(RawOperation::Publish, reason, published_length_, raw.size(), control_ != nullptr);
     published_length_ = raw.size();
 }
 
-void KeyboardProcessor::NoteDecision(RawReason reason, core::RawKey key, bool down, bool swallowed) {
+void KeyboardProcessor::NoteDecision(RawReason reason, core::RawKey key, bool down,
+                                     bool swallowed) {
     EmitDiagEvent(control_, DiagEventId::RawDecision, DiagLevel::Info,
-                  {DiagCode(reason), DiagCode(key), down, raw_buffer_.ActiveLength(),
-                   swallowed, raw_buffer_.Generation(), DiagCode(raw_buffer_.ActiveSequence())}, kFlight);
+                  {DiagCode(reason), DiagCode(key), down, raw_buffer_.ActiveLength(), swallowed,
+                   raw_buffer_.Generation(), DiagCode(raw_buffer_.ActiveSequence())},
+                  kFlight);
 }
 
 unsigned KeyboardProcessor::KeyStateBits() const {
-    return key_state_.StateBits() | (alias_down_mapped_ ? 8u : 0u) |
-           (selection_keys_[0].intercepted ? 16u : 0u) |
-           (selection_keys_[1].intercepted ? 32u : 0u) | (suppress_tab_up_ ? 64u : 0u);
+    namespace bits = core::KeyStateBits;
+    return key_state_.StateBits() | (alias_down_mapped_ ? bits::kAliasKeyDown : 0u) |
+           (selection_keys_[0].intercepted ? bits::kSemicolonIntercepted : 0u) |
+           (selection_keys_[1].intercepted ? bits::kApostropheIntercepted : 0u) |
+           (suppress_tab_up_ ? bits::kTabUpSuppressed : 0u);
 }
 
 bool KeyboardProcessor::ConsumePendingExternalReset() {
-    if (!control_) return false;
+    if (!control_) {
+        return false;
+    }
     bool cleared_active = false;
     const auto original_len = raw_buffer_.ActiveLength();
     ipc::ResetIpcResult status;
@@ -324,7 +367,8 @@ bool KeyboardProcessor::ConsumePendingExternalReset() {
                       status.wait == WAIT_FAILED ? DiagLevel::Warn : DiagLevel::Info,
                       {status.wait, status.error,
                        common::QpcElapsedUs(0, status.waited_ticks, control_->qpc_frequency()),
-                       events.count, DiagCode(reset_ring_cursor_)}, kFlight);
+                       events.count, DiagCode(reset_ring_cursor_)},
+                      kFlight);
     }
     if (status.wait == WAIT_ABANDONED) {
         EmitDiagEvent(control_, DiagEventId::ResetRepair, DiagLevel::Warn,
@@ -335,10 +379,11 @@ bool KeyboardProcessor::ConsumePendingExternalReset() {
         core::RawResetChange change;
         const auto outcome = raw_buffer_.ConsumeExternalReset(ev, &change);
         cleared_active |= outcome == core::ResetOutcome::ClearedActive;
-        EmitDiagEvent(control_, DiagEventId::ResetApply, DiagLevel::Info,
-                      {DiagCode(ev.seq), ev.pid, WindowToken(ev.window_id), ev.generation,
-                       DiagCode(outcome), raw_buffer_.Generation(), change.length_before,
-                       change.length_after}, kFlight);
+        EmitDiagEvent(
+            control_, DiagEventId::ResetApply, DiagLevel::Info,
+            {DiagCode(ev.seq), ev.pid, WindowToken(ev.window_id), ev.generation, DiagCode(outcome),
+             raw_buffer_.Generation(), change.length_before, change.length_after},
+            kFlight);
         if (change.pending_evicted_seq) {
             EmitDiagEvent(control_, DiagEventId::RawSlotChange, DiagLevel::Warn,
                           {WindowToken(ev.window_id), ev.pid, 0, 0, 0, 0,
@@ -366,22 +411,26 @@ void KeyboardProcessor::UpdateImeState(bool foreground_changed, bool refresh) {
     if (raw_foreground_ && !ime_probe_pending_ && (refresh || now - ime_probe_tick_ >= 80)) {
         ime_probe_tick_ = now;
         ime_probe_pending_ = PostMessageW(async_window_, kMsgProbeIme, ++ime_probe_request_,
-                                           reinterpret_cast<LPARAM>(raw_foreground_)) != FALSE;
+                                          reinterpret_cast<LPARAM>(raw_foreground_)) != FALSE;
     }
 }
 
 void KeyboardProcessor::RefreshImeState(WPARAM request, HWND foreground) {
-    if (!hook_thread_) return;
+    if (!hook_thread_) {
+        return;
+    }
     LPARAM published = -1;
     if (GetForegroundWindow() == foreground) {
         const auto start = common::QueryQpcNow();
         const auto result = ProbeChineseInputNow(foreground);
         published = result.chinese;
-        const auto elapsed = common::QpcElapsedUs(start, common::QueryQpcNow(),
-                                                 control_->qpc_frequency());
-        EmitDiagEvent(control_, DiagEventId::ImeProbe, elapsed > 15000 ? DiagLevel::Warn : DiagLevel::Info,
-                      {WindowToken(HwndId(foreground)), result.chinese, result.imm, result.window,
-                       result.message, result.error, elapsed, result.source}, kFlight);
+        const auto elapsed =
+            common::QpcElapsedUs(start, common::QueryQpcNow(), control_->qpc_frequency());
+        EmitDiagEvent(
+            control_, DiagEventId::ImeProbe, elapsed > 15000 ? DiagLevel::Warn : DiagLevel::Info,
+            {WindowToken(HwndId(foreground)), result.chinese, DiagCode(result.imm), result.window,
+             DiagCode(result.message), result.error, elapsed, DiagCode(result.source)},
+            kFlight);
     }
     PostThreadMessageW(hook_thread_id_, kMsgImeResult, request, published);
 }
@@ -420,7 +469,9 @@ bool KeyboardProcessor::DoubaoVerifiedRaw() {
     }
     const auto raw = raw_buffer_.ActiveView();
     const auto previous = raw.substr(0, raw.size() - 1);
-    if (candidate_seen_seq_ < raw_buffer_.ActiveSequence()) return false;
+    if (candidate_seen_seq_ < raw_buffer_.ActiveSequence()) {
+        return false;
+    }
     core::IpcReadStatus status;
     unsigned attempts = 0;
     LONG version = 0;
@@ -428,20 +479,21 @@ bool KeyboardProcessor::DoubaoVerifiedRaw() {
     const bool busy = status >= core::IpcReadStatus::BusyExhausted;
     if (busy != candidate_read_busy_ || control_->TraceEnabled()) {
         EmitDiagEvent(control_, DiagEventId::IpcReadResult,
-                      busy != candidate_read_busy_ ? (busy ? DiagLevel::Warn : DiagLevel::Info) :
-                      DiagLevel::Trace,
-                      {2, DiagCode(status), attempts, DiagCode(version), ready.size(), DiagCode(seq)});
+                      busy != candidate_read_busy_ ? (busy ? DiagLevel::Warn : DiagLevel::Info)
+                                                   : DiagLevel::Trace,
+                      {DiagCode(IpcReadSlot::CandidateReadyCode), DiagCode(status), attempts,
+                       DiagCode(version), ready.size(), DiagCode(seq)});
         candidate_read_busy_ = busy;
     }
     return ready == previous && GetTickCount64() - candidate_seen_tick_ <= 1500;
 }
 
 bool KeyboardProcessor::PostAction(UINT message, WPARAM wparam, LPARAM lparam,
-                                   unsigned action, HWND foreground) {
+                                   AsyncActionKind action, HWND foreground) {
     const BOOL post = PostMessageW(async_window_, message, wparam, lparam);
     const DWORD error = post ? ERROR_SUCCESS : GetLastError();
     EmitDiagEvent(control_, DiagEventId::AsyncAction, post ? DiagLevel::Info : DiagLevel::Warn,
-                  {action, post != FALSE, error, WindowToken(HwndId(foreground))},
+                  {DiagCode(action), post != FALSE, error, WindowToken(HwndId(foreground))},
                   post ? kFlight : 0);
     return post != FALSE;
 }
@@ -466,10 +518,12 @@ bool KeyboardProcessor::TryScheduleDirectSimpleSelection(WORD key) {
     }
     std::unique_ptr<DirectCommit> action(new DirectCommit{std::move(matches[index])});
     const bool post = PostAction(kMsgDirectCommit, reinterpret_cast<WPARAM>(raw_foreground_),
-                                 reinterpret_cast<LPARAM>(action.get()), 1, raw_foreground_);
+                                 reinterpret_cast<LPARAM>(action.get()),
+                                 AsyncActionKind::DirectCommit, raw_foreground_);
     const DWORD error = post ? ERROR_SUCCESS : GetLastError();
-    EmitDiagEvent(control_, DiagEventId::SelectionDecision, post ? DiagLevel::Info : DiagLevel::Warn,
-                  {1, len, matches.size(), index, post, error}, kFlight);
+    EmitDiagEvent(
+        control_, DiagEventId::SelectionDecision, post ? DiagLevel::Info : DiagLevel::Warn,
+        {DiagCode(SelectionRoute::Direct), len, matches.size(), index, post, error}, kFlight);
     if (!post) {
         return false;
     }
@@ -483,26 +537,33 @@ bool KeyboardProcessor::TryScheduleDirectSimpleSelection(WORD key) {
 void KeyboardProcessor::ScheduleFlushAsLiteral(std::string text) {
     auto action = std::make_unique<std::string>(std::move(text));
     if (PostAction(kMsgFlushLiteral, reinterpret_cast<WPARAM>(raw_foreground_),
-                   reinterpret_cast<LPARAM>(action.get()), 2, raw_foreground_)) {
+                   reinterpret_cast<LPARAM>(action.get()), AsyncActionKind::FlushLiteral,
+                   raw_foreground_)) {
         action.release();
     }
 }
 
 void KeyboardProcessor::HandleAsyncDirectCommit(HWND foreground, LPARAM payload) {
     const std::unique_ptr<DirectCommit> action(reinterpret_cast<DirectCommit*>(payload));
-    if (GetForegroundWindow() != foreground) return;
+    if (GetForegroundWindow() != foreground) {
+        return;
+    }
     const auto start = common::QueryQpcNow();
     SyntheticResult result;
     SendVirtualKey(VK_ESCAPE, false, result);
     SendVirtualKey(VK_ESCAPE, true, result);
     Sleep(15);
-    if (GetForegroundWindow() == foreground) SendUnicodeUtf8(action->text, result);
-    ReportSynthetic(control_, 1, result, start);
+    if (GetForegroundWindow() == foreground) {
+        SendUnicodeUtf8(action->text, result);
+    }
+    ReportSynthetic(control_, SyntheticActionKind::DirectCommit, result, start);
 }
 
 void KeyboardProcessor::HandleAsyncFlushLiteral(HWND foreground, LPARAM payload) {
     const std::unique_ptr<std::string> text(reinterpret_cast<std::string*>(payload));
-    if (GetForegroundWindow() != foreground) return;
+    if (GetForegroundWindow() != foreground) {
+        return;
+    }
     const auto start = common::QueryQpcNow();
     SyntheticResult result;
     SendVirtualKey(VK_ESCAPE, false, result);
@@ -513,26 +574,28 @@ void KeyboardProcessor::HandleAsyncFlushLiteral(HWND foreground, LPARAM payload)
         for (const char ch : *text) {
             ++result.requested;
             SetLastError(ERROR_SUCCESS);
-            if (!SendMessageTimeoutW(target, WM_CHAR, static_cast<WPARAM>(ch), 0,
-                                     SMTO_ABORTIFHUNG, 40, nullptr)) {
+            if (!SendMessageTimeoutW(target, WM_CHAR, static_cast<WPARAM>(ch), 0, SMTO_ABORTIFHUNG,
+                                     40, nullptr)) {
                 result.error = GetLastError();
                 break;
             }
             ++result.sent;
         }
     }
-    ReportSynthetic(control_, 2, result, start);
+    ReportSynthetic(control_, SyntheticActionKind::FlushLiteral, result, start);
 }
 
 void KeyboardProcessor::HandleAsyncKey(WORD key, HWND foreground) {
-    if (GetForegroundWindow() != foreground) return;
+    if (GetForegroundWindow() != foreground) {
+        return;
+    }
     const auto start = common::QueryQpcNow();
     SyntheticResult result;
     if (SendVirtualKey(key, false, result)) {
         Sleep(15);
         SendVirtualKey(key, true, result);
     }
-    ReportSynthetic(control_, 3, result, start);
+    ReportSynthetic(control_, SyntheticActionKind::AsyncKey, result, start);
 }
 
 void KeyboardProcessor::DiscardPendingActions() {
@@ -551,7 +614,7 @@ void KeyboardProcessor::ReleaseAliasKey() {
         const auto start = common::QueryQpcNow();
         SyntheticResult result;
         SendVirtualKey(alias_down_mapped_, true, result);
-        ReportSynthetic(control_, 4, result, start);
+        ReportSynthetic(control_, SyntheticActionKind::AliasKey, result, start);
         alias_down_physical_ = 0;
         alias_down_mapped_ = 0;
     }
@@ -568,32 +631,69 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
     if (before != after) {
         EmitDiagEvent(control_, DiagEventId::KeyStateChange, DiagLevel::Info,
                       {before, after, WindowToken(raw_buffer_.ActiveWindow()), DiagCode(reason),
-                       raw_buffer_.Generation(), DiagCode(raw_buffer_.ActiveSequence())}, kFlight);
+                       raw_buffer_.Generation(), DiagCode(raw_buffer_.ActiveSequence())},
+                      kFlight);
     }
     const auto local_end = common::QueryQpcNow();
-    const auto result = swallowed ? 1 :
-        CallNextHookEx(nullptr, code, type, reinterpret_cast<LPARAM>(event));
+    const auto result =
+        swallowed ? 1 : CallNextHookEx(nullptr, code, type, reinterpret_cast<LPARAM>(event));
     const auto end = common::QueryQpcNow();
     control_->MarkLlExit();
+    ReportSlowCallback(callback, start, local_end, end, !swallowed);
+    return result;
+}
+
+void KeyboardProcessor::ReportSlowCallback(std::uint64_t callback, std::uint64_t start,
+                                           std::uint64_t local_end, std::uint64_t end,
+                                           bool forwarded) {
     const auto frequency = control_->qpc_frequency();
     const auto total = common::QpcElapsedUs(start, end, frequency);
-    if (total > 15000) {
-        const auto now = GetTickCount64();
-        auto& last = total > 50000 ? last_slow_error_ms_ : last_slow_warn_ms_;
-        const bool summary = !last || now - last >= 1000;
-        if (summary) last = now;
-        EmitDiagEvent(control_, DiagEventId::LlSlow,
-                      total > 50000 ? DiagLevel::Error : DiagLevel::Warn,
-                      {callback, common::QpcElapsedUs(start, local_end, frequency),
-                       common::QpcElapsedUs(local_end, end, frequency), total, !swallowed},
-                      summary ? 0 : kFlight);
+    if (total <= kSlowCallbackWarnUs) {
+        return;
     }
-    return result;
+
+    const auto now = GetTickCount64();
+    const bool severe = total > kSlowCallbackErrorUs;
+    auto& last = severe ? last_slow_error_ms_ : last_slow_warn_ms_;
+    const bool summary = !last || now - last >= kSlowCallbackSummaryPeriodMs;
+    if (summary) {
+        last = now;
+    }
+    EmitDiagEvent(control_, DiagEventId::LlSlow, severe ? DiagLevel::Error : DiagLevel::Warn,
+                  {callback, common::QpcElapsedUs(start, local_end, frequency),
+                   common::QpcElapsedUs(local_end, end, frequency), total, forwarded},
+                  summary ? 0 : kFlight);
+}
+
+void KeyboardProcessor::HandleForegroundChange(HWND foreground, DWORD pid, DWORD tid) {
+    const auto old_window = raw_buffer_.ActiveWindow();
+    const auto old_pid = raw_buffer_.ActivePid();
+    const auto old_len = raw_buffer_.ActiveLength();
+    raw_foreground_ = foreground;
+    ReleaseAliasKey();
+    key_state_.ResetSelection();
+    foreground_tid_ = tid;
+    core::RawSlotChange change;
+    raw_buffer_.SetForeground(HwndId(foreground), pid, &change);
+    PublishRaw(RawReason::Foreground, RawOperation::Restore, old_len);
+    EmitDiagEvent(control_, DiagEventId::ForegroundChange, DiagLevel::Info,
+                  {WindowToken(HwndId(foreground)), WindowToken(old_window), pid, old_pid, old_len,
+                   raw_buffer_.ActiveLength(), raw_buffer_.Generation(),
+                   DiagCode(raw_buffer_.ActiveSequence())},
+                  kFlight);
+    EmitDiagEvent(control_, DiagEventId::RawSlotChange,
+                  change.evicted_slots ? DiagLevel::Warn : DiagLevel::Info,
+                  {WindowToken(HwndId(foreground)), pid, change.evicted_slots,
+                   change.pending_applied, change.pending_stale, change.existing},
+                  change.evicted_slots ? 0 : kFlight);
+    PostMessageW(async_window_, kMsgForegroundChanged, 0, 0);
 }
 
 bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& event,
                                         RawReason& reason) {
-    if (ConsumePendingExternalReset()) reason = RawReason::ExternalReset;
+    if (ConsumePendingExternalReset()) {
+        reason = RawReason::ExternalReset;
+    }
 
     const HWND foreground = GetForegroundWindow();
     DWORD pid = 0;
@@ -601,26 +701,7 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     const bool foreground_changed = foreground != raw_foreground_ || pid != raw_buffer_.ActivePid();
     if (foreground_changed) {
         reason = RawReason::Foreground;
-        const auto old_window = raw_buffer_.ActiveWindow();
-        const auto old_pid = raw_buffer_.ActivePid();
-        const auto old_len = raw_buffer_.ActiveLength();
-        raw_foreground_ = foreground;
-        ReleaseAliasKey();
-        key_state_.ResetSelection();
-        foreground_tid_ = tid;
-        core::RawSlotChange change;
-        raw_buffer_.SetForeground(HwndId(foreground), pid, &change);
-        PublishRaw(RawReason::Foreground, RawOperation::Restore, old_len);
-        EmitDiagEvent(control_, DiagEventId::ForegroundChange, DiagLevel::Info,
-                      {WindowToken(HwndId(foreground)), WindowToken(old_window), pid, old_pid,
-                       old_len, raw_buffer_.ActiveLength(), raw_buffer_.Generation(),
-                       DiagCode(raw_buffer_.ActiveSequence())}, kFlight);
-        EmitDiagEvent(control_, DiagEventId::RawSlotChange,
-                      change.evicted_slots ? DiagLevel::Warn : DiagLevel::Info,
-                      {WindowToken(HwndId(foreground)), pid, change.evicted_slots,
-                       change.pending_applied, change.pending_stale, change.existing},
-                      change.evicted_slots ? 0 : kFlight);
-        PostMessageW(async_window_, kMsgForegroundChanged, 0, 0);
+        HandleForegroundChange(foreground, pid, tid);
     }
 
     const bool down = type == WM_KEYDOWN || type == WM_SYSKEYDOWN;
@@ -640,7 +721,8 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
         if (!down) {
             if (selection->replacement) {
                 PostAction(kMsgSelectionKey, selection->replacement,
-                           reinterpret_cast<LPARAM>(selection->foreground), 3, selection->foreground);
+                           reinterpret_cast<LPARAM>(selection->foreground),
+                           AsyncActionKind::SelectionKey, selection->foreground);
             }
             *selection = {};
         }
@@ -666,17 +748,16 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
             const auto start = common::QueryQpcNow();
             SyntheticResult result;
             SendVirtualKey(alias_down_mapped_, false, result);
-            ReportSynthetic(control_, 4, result, start);
+            ReportSynthetic(control_, SyntheticActionKind::AliasKey, result, start);
         }
         reason = RawReason::AliasRepeat;
         NoteDecision(reason, key, down, true);
         return true;
     }
 
-    const bool shortcut = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
-                          (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
-                          (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
-                          (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+    const bool shortcut =
+        (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
+        (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
     const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     const bool active_composition = control_ && control_->CompositionActive();
 
@@ -691,7 +772,9 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
             reason = RawReason::PendingSelection;
             const bool native = service_ && service_->NativeSelectionSupported();
             EmitDiagEvent(control_, DiagEventId::SelectionDecision, DiagLevel::Info,
-                          {native ? 2u : 3u, raw_buffer_.ActiveLength()}, kFlight);
+                          {DiagCode(native ? SelectionRoute::Native : SelectionRoute::Legacy),
+                           raw_buffer_.ActiveLength()},
+                          kFlight);
             if (!native) {
                 reason = RawReason::LegacySelection;
                 const WORD replacement = vk == VK_OEM_1 ? '2' : '3';
@@ -704,7 +787,7 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
         }
         if (scheme_.tab_page_down && vk == VK_TAB &&
             PostAction(kMsgPageKey, VK_OEM_PLUS, reinterpret_cast<LPARAM>(foreground),
-                       4, foreground)) {
+                       AsyncActionKind::PageKey, foreground)) {
             reason = RawReason::PageUp;
             suppress_tab_up_ = true;
             return true;
@@ -716,15 +799,20 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     auto result = key_state_.Apply(raw_buffer_, {key, down, letter, shift, shortcut},
                                    chinese_input_, active_composition);
     if (result.reason != RawReason::None) {
-        if (result.cleared_pending) reason = RawReason::PendingSelection;
-        else reason = result.reason;
+        if (result.cleared_pending) {
+            reason = RawReason::PendingSelection;
+        } else {
+            reason = result.reason;
+        }
     }
     if (result.effect == core::RawKeyEffect::FlushLiteral) {
         PublishRaw(result.reason, RawOperation::Clear, before);
         ScheduleFlushAsLiteral(std::move(result.literal));
     } else if (result.effect == core::RawKeyEffect::Changed) {
-        PublishRaw(result.reason, result.reason == RawReason::Backspace ?
-                   RawOperation::Backspace : RawOperation::Clear, before);
+        PublishRaw(
+            result.reason,
+            result.reason == RawReason::Backspace ? RawOperation::Backspace : RawOperation::Clear,
+            before);
     } else if (result.effect == core::RawKeyEffect::Appended) {
         // Candidate callbacks use the four-code cache when available. Publish
         // the next physical key immediately, without waiting for the service.
@@ -738,20 +826,22 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
                 mapped = candidate;
             }
         }
-        if (result.cleared_pending) NoteRaw(RawOperation::Clear, RawReason::PendingSelection,
-                                            before, 0, false);
+        if (result.cleared_pending) {
+            NoteRaw(RawOperation::Clear, RawReason::PendingSelection, before, 0, false);
+        }
         PublishRaw(result.reason, RawOperation::Append, result.cleared_pending ? 0 : before);
         if (scheme_.aux_enabled && len == scheme_.aux_base_len + 1) {
             EmitDiagEvent(control_, DiagEventId::CacheWait, DiagLevel::Info,
-                          {DiagCode(raw_buffer_.ActiveSequence()), DiagCode(control_->CacheReadySeq()),
-                           0, core::kDiagNotRun}, kFlight);
+                          {DiagCode(raw_buffer_.ActiveSequence()),
+                           DiagCode(control_->CacheReadySeq()), 0, core::kDiagNotRun},
+                          kFlight);
         }
         const WORD mapped_key = static_cast<WORD>(mapped - 'a' + 'A');
         if (mapped != letter) {
             const auto start = common::QueryQpcNow();
             SyntheticResult sent;
             const bool injected = SendVirtualKey(mapped_key, false, sent);
-            ReportSynthetic(control_, 4, sent, start);
+            ReportSynthetic(control_, SyntheticActionKind::AliasKey, sent, start);
             if (injected) {
                 alias_down_physical_ = static_cast<WORD>(vk);
                 alias_down_mapped_ = mapped_key;
@@ -759,7 +849,8 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
             }
         }
     } else if (result.reason != RawReason::None &&
-               (before || result.reason == RawReason::UppercaseSuppressed || control_->TraceEnabled())) {
+               (before || result.reason == RawReason::UppercaseSuppressed ||
+                control_->TraceEnabled())) {
         NoteDecision(result.reason, key, down, false);
     }
     return false;

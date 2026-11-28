@@ -18,31 +18,47 @@ constexpr UINT kMenuExit = 1004;
 constexpr UINT kMenuTrace = 1006;
 constexpr UINT kMenuSnapshot = 1007;
 constexpr UINT kMenuLogs = 1008;
+using common::DiagCode;
+using common::EmitDiagEvent;
 using core::DiagEventId;
 using core::DiagLevel;
-using common::EmitDiagEvent;
+using core::LoaderOperationKind;
+using core::PumpStage;
+
+constexpr UINT kTrayRefreshPeriodMs = 2000;
 
 TrayApp* g_tray_app = nullptr;
 
-unsigned PumpStageForMessage(UINT message) {
+PumpStage PumpStageForMessage(UINT message) {
     switch (message) {
-        case kMsgForegroundChanged: return 2;
-        case kMsgProbeIme: return 3;
-        case kMsgSelectionKey: case kMsgPageKey:
-        case kMsgDirectCommit: case kMsgFlushLiteral: return 4;
-        default: return 0;
+        case kMsgForegroundChanged:
+            return PumpStage::RegisterForegroundClient;
+        case kMsgProbeIme:
+            return PumpStage::ProbeIme;
+        case kMsgSelectionKey:
+        case kMsgPageKey:
+        case kMsgDirectCommit:
+        case kMsgFlushLiteral:
+            return PumpStage::DispatchAction;
+        default:
+            return PumpStage::Idle;
     }
 }
 
 class PumpActivity {
 public:
-    PumpActivity(DiagCollector& diagnostics, unsigned stage)
-        : diagnostics_(diagnostics), active_(stage != 0) {
-        if (active_) diagnostics_.Pulse(stage);
+    PumpActivity(DiagCollector& diagnostics, PumpStage stage)
+        : diagnostics_(diagnostics), active_(stage != PumpStage::Idle) {
+        if (active_) {
+            diagnostics_.Pulse(stage);
+        }
     }
     ~PumpActivity() {
-        if (active_) diagnostics_.Pulse(0);
+        if (active_) {
+            diagnostics_.Pulse(PumpStage::Idle);
+        }
     }
+
 private:
     DiagCollector& diagnostics_;
     bool active_;
@@ -50,16 +66,23 @@ private:
 
 }  // namespace
 
-TrayApp::TrayApp(const std::wstring& exe_path, ipc::ControlOwner* control,
-                 ServiceManager* service, KeyboardProcessor* keyboard, DiagCollector& diagnostics)
-    : exe_path_(exe_path), control_(control), service_(service), keyboard_(keyboard),
+TrayApp::TrayApp(const std::wstring& exe_path, ipc::ControlOwner* control, ServiceManager* service,
+                 KeyboardProcessor* keyboard, DiagCollector& diagnostics)
+    : exe_path_(exe_path),
+      control_(control),
+      service_(service),
+      keyboard_(keyboard),
       diagnostics_(diagnostics) {}
 
 struct TrayApp::AutoStartState {
     explicit AutoStartState(std::wstring exe) : exe_path(std::move(exe)) {}
     ~AutoStartState() {
-        if (wake) CloseHandle(wake);
-        if (done) CloseHandle(done);
+        if (wake) {
+            CloseHandle(wake);
+        }
+        if (done) {
+            CloseHandle(done);
+        }
     }
 
     const std::wstring exe_path;
@@ -74,13 +97,17 @@ struct TrayApp::AutoStartState {
 void TrayApp::StartAutoStartWorker() {
     try {
         auto_start_ = std::make_shared<AutoStartState>(exe_path_);
-        if (!auto_start_->wake || !auto_start_->done) return;
+        if (!auto_start_->wake || !auto_start_->done) {
+            return;
+        }
         auto_start_thread_ = std::thread([state = auto_start_] {
             try {
                 bool first = true;
                 while (!state->stop.load(std::memory_order_acquire)) {
                     const int request = state->request.exchange(-1, std::memory_order_relaxed);
-                    if (request >= 0) SetAutoStart(state->exe_path, request == 1);
+                    if (request >= 0) {
+                        SetAutoStart(state->exe_path, request == 1);
+                    }
                     const bool enabled = IsAutoStartEnabled();
                     if (first && enabled && request == -1 &&
                         !state->stop.load(std::memory_order_acquire)) {
@@ -89,7 +116,9 @@ void TrayApp::StartAutoStartWorker() {
                     first = false;
                     state->enabled.store(enabled, std::memory_order_relaxed);
                     state->known.store(true, std::memory_order_release);
-                    if (state->stop.load(std::memory_order_acquire)) break;
+                    if (state->stop.load(std::memory_order_acquire)) {
+                        break;
+                    }
                     WaitForSingleObject(state->wake, 30000);
                 }
             } catch (...) {
@@ -98,13 +127,16 @@ void TrayApp::StartAutoStartWorker() {
             SetEvent(state->done);
         });
     } catch (...) {
-        EmitDiagEvent(control_, DiagEventId::LoaderOperation, DiagLevel::Warn,
-                      {10, 0, ERROR_NOT_ENOUGH_MEMORY});
+        EmitDiagEvent(
+            control_, DiagEventId::LoaderOperation, DiagLevel::Warn,
+            {DiagCode(LoaderOperationKind::QueryAutoStart), false, ERROR_NOT_ENOUGH_MEMORY});
     }
 }
 
 void TrayApp::StopAutoStartWorker() {
-    if (!auto_start_thread_.joinable()) return;
+    if (!auto_start_thread_.joinable()) {
+        return;
+    }
     auto_start_->stop.store(true, std::memory_order_release);
     SetEvent(auto_start_->wake);
     if (WaitForSingleObject(auto_start_->done, 100) == WAIT_OBJECT_0) {
@@ -136,15 +168,15 @@ void TrayApp::ShowMenu() {
     if (!menu) {
         return;
     }
-    AppendMenuW(menu, MF_STRING | (auto_start ? MF_CHECKED : 0) |
-                (auto_known ? 0 : MF_GRAYED), kMenuAutoStart, L"开机自启");
+    AppendMenuW(menu, MF_STRING | (auto_start ? MF_CHECKED : 0) | (auto_known ? 0 : MF_GRAYED),
+                kMenuAutoStart, L"开机自启");
     AppendMenuW(menu, MF_STRING | (single_char ? MF_CHECKED : 0), kMenuSingleChar, L"仅挂接单字");
     AppendMenuW(menu, MF_STRING | (bridge ? MF_CHECKED : 0), kMenuFullPinyinBridge,
                 L"全拼简句模式（豆包需切全拼）");
     AppendMenuW(menu, MF_STRING | (disabled ? MF_CHECKED : 0), kMenuDisable, L"关闭挂接");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (diagnostics_.TraceEnabled() ? MF_CHECKED : 0),
-                kMenuTrace, L"详细诊断（10分钟）");
+    AppendMenuW(menu, MF_STRING | (diagnostics_.TraceEnabled() ? MF_CHECKED : 0), kMenuTrace,
+                L"详细诊断（10分钟）");
     AppendMenuW(menu, MF_STRING, kMenuSnapshot, L"导出诊断快照");
     AppendMenuW(menu, MF_STRING, kMenuLogs, L"打开日志目录");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -197,8 +229,9 @@ void TrayApp::ShowMenu() {
                 const auto result = reinterpret_cast<INT_PTR>(
                     ShellExecuteW(window_, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
                 if (result <= 32) {
-                    EmitDiagEvent(control_, DiagEventId::LoaderOperation, DiagLevel::Warn,
-                                  {11, 0, common::DiagCode(result)});
+                    EmitDiagEvent(
+                        control_, DiagEventId::LoaderOperation, DiagLevel::Warn,
+                        {DiagCode(LoaderOperationKind::OpenLogDirectory), false, DiagCode(result)});
                 }
             }
             break;
@@ -217,8 +250,7 @@ LRESULT TrayApp::HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM 
     PumpActivity activity(diagnostics_, PumpStageForMessage(message));
     switch (message) {
         case kMsgTrayCallback:
-            if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU ||
-                lparam == WM_LBUTTONDBLCLK) {
+            if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU || lparam == WM_LBUTTONDBLCLK) {
                 ShowMenu();
             }
             return 0;
@@ -228,18 +260,24 @@ LRESULT TrayApp::HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM 
                 const auto age = last_tick_ms_ ? now - last_tick_ms_ : 0;
                 last_tick_ms_ = now;
                 const auto start = common::QueryQpcNow();
-                diagnostics_.Pulse(1);
-                if (keyboard_) keyboard_->RefreshCodeTable();
+                diagnostics_.Pulse(PumpStage::RefreshCodeTable);
+                if (keyboard_) {
+                    keyboard_->RefreshCodeTable();
+                }
                 const auto middle = common::QueryQpcNow();
-                diagnostics_.Pulse(2);
-                if (service_) service_->EnsureClientHookForForeground();
+                diagnostics_.Pulse(PumpStage::RegisterForegroundClient);
+                if (service_) {
+                    service_->EnsureClientHookForForeground();
+                }
                 const auto end = common::QueryQpcNow();
-                diagnostics_.Pulse(0);
+                diagnostics_.Pulse(PumpStage::Idle);
                 const auto frequency = control_->qpc_frequency();
-                EmitDiagEvent(control_, DiagEventId::PumpTick, DiagLevel::Info,
-                              {age, 0, common::QpcElapsedUs(start, end, frequency), 2000,
-                               common::QpcElapsedUs(start, middle, frequency),
-                               common::QpcElapsedUs(middle, end, frequency)}, core::kDiagFlagFlightOnly);
+                EmitDiagEvent(
+                    control_, DiagEventId::PumpTick, DiagLevel::Info,
+                    {age, DiagCode(PumpStage::Idle), common::QpcElapsedUs(start, end, frequency),
+                     kTrayRefreshPeriodMs, common::QpcElapsedUs(start, middle, frequency),
+                     common::QpcElapsedUs(middle, end, frequency)},
+                    core::kDiagFlagFlightOnly);
             }
             return 0;
         case kMsgForegroundChanged:
@@ -255,7 +293,8 @@ LRESULT TrayApp::HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM 
         case kMsgSelectionKey:
         case kMsgPageKey:
             if (keyboard_) {
-                keyboard_->HandleAsyncKey(static_cast<WORD>(wparam), reinterpret_cast<HWND>(lparam));
+                keyboard_->HandleAsyncKey(static_cast<WORD>(wparam),
+                                          reinterpret_cast<HWND>(lparam));
             }
             return 0;
         case kMsgDirectCommit:
@@ -277,7 +316,7 @@ LRESULT TrayApp::HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM 
 }
 
 int TrayApp::Run(HINSTANCE instance) {
-    diagnostics_.Pulse(5);
+    diagnostics_.Pulse(PumpStage::Startup);
     constexpr wchar_t kClassName[] = L"DoubaoTableTrayWindow";
     HICON app_icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     if (!app_icon) {
@@ -313,14 +352,17 @@ int TrayApp::Run(HINSTANCE instance) {
         service_->StartBackgroundThreads();
     }
     DWORD hook_error = ERROR_SUCCESS;
-    if (keyboard_) keyboard_->InstallHook(window_, hook_error);
-    if (!SetTimer(window_, kTrayRefreshTimer, 2000, nullptr)) {
+    if (keyboard_) {
+        keyboard_->InstallHook(window_, hook_error);
+    }
+    if (!SetTimer(window_, kTrayRefreshTimer, kTrayRefreshPeriodMs, nullptr)) {
         EmitDiagEvent(control_, DiagEventId::LoaderOperation, DiagLevel::Error,
-                      {12, 0, GetLastError()});
+                      {DiagCode(LoaderOperationKind::StartTrayTimer), false, GetLastError()});
     }
     StartAutoStartWorker();
-    diagnostics_.Pulse(0);
-    EmitDiagEvent(control_, DiagEventId::PumpTick, DiagLevel::Info, {0, 0, 0, 2000});
+    diagnostics_.Pulse(PumpStage::Idle);
+    EmitDiagEvent(control_, DiagEventId::PumpTick, DiagLevel::Info,
+                  {0, DiagCode(PumpStage::Idle), 0, kTrayRefreshPeriodMs});
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

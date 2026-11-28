@@ -22,7 +22,8 @@ inline constexpr wchar_t kTrayMutex[] = L"Local\\DoubaoTableHook.Tray";
 inline constexpr wchar_t kResetQueueMutex[] = L"Local\\DoubaoTableHook.ResetQueue.v8";
 inline constexpr wchar_t kServiceStateMutex[] = L"Local\\DoubaoTableHook.ServiceState.v8";
 inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control.v8";
-inline constexpr LONG kProtocolVersion = 8;
+inline constexpr LONG kProtocolVersion = static_cast<LONG>(core::kIpcProtocolVersion);
+inline constexpr LONG kTraceEnabledEpochBit = 1;
 inline constexpr LONG kControlMagic = 0x38484244;
 
 inline LONG ReadLong(const volatile LONG& word) {
@@ -37,6 +38,7 @@ class LastErrorGuard {
 public:
     LastErrorGuard() noexcept : error_(GetLastError()) {}
     ~LastErrorGuard() { SetLastError(error_); }
+
 private:
     DWORD error_;
 };
@@ -69,8 +71,12 @@ struct SeqlockText {
                      LONG* observed_version = nullptr) const {
         for (int attempt = 0; attempt < 8; ++attempt) {
             const LONG v1 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
-            if (attempts) *attempts = static_cast<unsigned>(attempt + 1);
-            if (observed_version) *observed_version = v1;
+            if (attempts) {
+                *attempts = static_cast<unsigned>(attempt + 1);
+            }
+            if (observed_version) {
+                *observed_version = v1;
+            }
             if ((v1 & 1) != 0) {
                 YieldProcessor();
                 continue;
@@ -78,16 +84,18 @@ struct SeqlockText {
             MemoryBarrier();
             const LONG len = InterlockedCompareExchange(const_cast<volatile LONG*>(&length), 0, 0);
             char copy[Capacity]{};
-            const std::size_t clamped =
-                (len > 0 && static_cast<std::size_t>(len) < Capacity) ? static_cast<std::size_t>(len) : 0;
+            const std::size_t clamped = (len > 0 && static_cast<std::size_t>(len) < Capacity)
+                                            ? static_cast<std::size_t>(len)
+                                            : 0;
             if (clamped > 0) {
                 std::memcpy(copy, data, clamped);
             }
             MemoryBarrier();
             const LONG v2 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
             if (v1 == v2) {
-                status = len == 0 ? core::IpcReadStatus::ValidEmpty :
-                    (clamped ? core::IpcReadStatus::Ok : core::IpcReadStatus::InvalidLength);
+                status = len == 0 ? core::IpcReadStatus::ValidEmpty
+                                  : (clamped ? core::IpcReadStatus::Ok
+                                             : core::IpcReadStatus::InvalidLength);
                 return std::string(copy, clamped);
             }
         }
@@ -130,8 +138,8 @@ struct SeqlockProfile {
             }
             MemoryBarrier();
             target::ResolvedProfileSnapshot copy;
-            copy.verified = InterlockedCompareExchange(
-                                const_cast<volatile LONG*>(&verified), 0, 0) != 0;
+            copy.verified =
+                InterlockedCompareExchange(const_cast<volatile LONG*>(&verified), 0, 0) != 0;
             copy.pid = static_cast<std::uint32_t>(
                 InterlockedCompareExchange(const_cast<volatile LONG*>(&pid), 0, 0));
             copy.strategy = static_cast<std::int32_t>(
@@ -142,9 +150,8 @@ struct SeqlockProfile {
                 InterlockedCompareExchange(const_cast<volatile LONG*>(&count_call_offset), 0, 0));
             copy.hook_site_rva = static_cast<std::size_t>(
                 InterlockedCompareExchange64(const_cast<volatile LONG64*>(&hook_site_rva), 0, 0));
-            copy.candidate_count_rva = static_cast<std::size_t>(
-                InterlockedCompareExchange64(
-                    const_cast<volatile LONG64*>(&candidate_count_rva), 0, 0));
+            copy.candidate_count_rva = static_cast<std::size_t>(InterlockedCompareExchange64(
+                const_cast<volatile LONG64*>(&candidate_count_rva), 0, 0));
             MemoryBarrier();
             const LONG v2 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
             if (v1 == v2) {
@@ -291,7 +298,10 @@ inline std::uint64_t CompositionGeneration(LONG64 state) {
     return static_cast<std::uint64_t>(state) >> 1;
 }
 
-enum class ControlViewAccess { Client, Service };
+enum class ControlViewAccess {
+    Client,
+    Service
+};
 
 // Client view used by Service Hook and Client Hook.
 class ControlView {
@@ -307,11 +317,17 @@ public:
         result_.wait = WaitForSingleObject(owner, 0);
         if (result_.wait != WAIT_TIMEOUT) {
             result_.stage = core::IpcFailStage::LoaderWait;
-            if (result_.wait == WAIT_FAILED) result_.error = GetLastError();
-            if (result_.wait == WAIT_OBJECT_0 || result_.wait == WAIT_ABANDONED) ReleaseMutex(owner);
+            if (result_.wait == WAIT_FAILED) {
+                result_.error = GetLastError();
+            }
+            if (result_.wait == WAIT_OBJECT_0 || result_.wait == WAIT_ABANDONED) {
+                ReleaseMutex(owner);
+            }
         }
         CloseHandle(owner);
-        if (result_.stage != core::IpcFailStage::None) return;
+        if (result_.stage != core::IpcFailStage::None) {
+            return;
+        }
         HANDLE mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, kControlMapping);
         if (!mapping) {
             result_.stage = core::IpcFailStage::MappingOpen;
@@ -320,7 +336,9 @@ public:
         }
         auto* view = static_cast<ControlBlock*>(
             MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, sizeof(ControlBlock)));
-        if (!view) result_.error = GetLastError();
+        if (!view) {
+            result_.error = GetLastError();
+        }
         CloseHandle(mapping);
         if (!view) {
             result_.stage = core::IpcFailStage::ViewMap;
@@ -328,12 +346,12 @@ public:
         }
         result_.version = ReadLong(view->protocol_version);
         session_ = static_cast<std::uint64_t>(ReadLong64(view->session_id));
-        constexpr LONG header = (static_cast<LONG>(offsetof(ControlBlock, ll_enters)) << 16) |
-                                core::kDiagSchema;
+        constexpr LONG header =
+            (static_cast<LONG>(offsetof(ControlBlock, ll_enters)) << 16) | core::kDiagSchema;
         if (result_.version != kProtocolVersion || ReadLong(view->magic) != kControlMagic ||
             ReadLong(view->header_size_and_schema) != header ||
-            ReadLong(view->mapping_size) != static_cast<LONG>(sizeof(ControlBlock)) ||
-            !session_ || ReadLong(view->protocol_version) != kProtocolVersion ||
+            ReadLong(view->mapping_size) != static_cast<LONG>(sizeof(ControlBlock)) || !session_ ||
+            ReadLong(view->protocol_version) != kProtocolVersion ||
             static_cast<std::uint64_t>(ReadLong64(view->session_id)) != session_) {
             result_.stage = core::IpcFailStage::Version;
             result_.error = ERROR_REVISION_MISMATCH;
@@ -347,7 +365,8 @@ public:
             result_.error = GetLastError();
         }
         if (access == ControlViewAccess::Service) {
-            service_mutex_ = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, kServiceStateMutex);
+            service_mutex_ =
+                OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, kServiceStateMutex);
             if (!service_mutex_ && result_.stage == core::IpcFailStage::None) {
                 result_.stage = core::IpcFailStage::ServiceMutexOpen;
                 result_.error = GetLastError();
@@ -357,7 +376,9 @@ public:
 
     ~ControlView() {
         LastErrorGuard guard;
-        if (service_mutex_) CloseHandle(service_mutex_);
+        if (service_mutex_) {
+            CloseHandle(service_mutex_);
+        }
         if (reset_mutex_) {
             CloseHandle(reset_mutex_);
         }
@@ -386,20 +407,28 @@ public:
         return state_ ? static_cast<std::uint64_t>(ReadLong64(state_->qpc_frequency)) : 0;
     }
     bool trace_enabled() const noexcept {
-        return IsCurrent() && (ReadLong(state_->diag_config_epoch) & 1);
+        return IsCurrent() && (ReadLong(state_->diag_config_epoch) & kTraceEnabledEpochBit);
     }
     bool TakeDiagFlush() const noexcept {
-        if (diag_flushed_ || !IsCurrent()) return false;
+        if (diag_flushed_ || !IsCurrent()) {
+            return false;
+        }
         diag_flushed_ = true;
         return true;
     }
     void NoteDiagCoverage(core::DiagRole role, LONG drops) const noexcept {
-        if (!IsCurrent()) return;
-        InterlockedOr(&state_->diag_roles_seen, 1L << static_cast<unsigned>(role));
-        if (drops) InterlockedAdd(&state_->diag_drop_local, drops);
+        if (!IsCurrent()) {
+            return;
+        }
+        InterlockedOr(&state_->diag_roles_seen, static_cast<LONG>(core::DiagRoleBit(role)));
+        if (drops) {
+            InterlockedAdd(&state_->diag_drop_local, drops);
+        }
     }
     void MarkClientKeyMessage() const {
-        if (IsCurrent()) InterlockedIncrement64(&state_->client_key_messages);
+        if (IsCurrent()) {
+            InterlockedIncrement64(&state_->client_key_messages);
+        }
     }
 
     bool insert_enabled() const {
@@ -414,9 +443,7 @@ public:
     bool full_pinyin_bridge() const {
         return state_ && InterlockedCompareExchange(&state_->full_pinyin_bridge, 0, 0) != 0;
     }
-    LONG raw_seq() const {
-        return state_ ? InterlockedCompareExchange(&state_->raw_seq, 0, 0) : 0;
-    }
+    LONG raw_seq() const { return state_ ? InterlockedCompareExchange(&state_->raw_seq, 0, 0) : 0; }
     LONG active_seq() const {
         return state_ ? InterlockedCompareExchange(&state_->active_seq, 0, 0) : 0;
     }
@@ -437,7 +464,9 @@ public:
                          LONG* version = nullptr) const {
         if (IsCurrent()) {
             auto text = state_->raw_keys.Read(status, attempts, version);
-            if (IsCurrent()) return text;
+            if (IsCurrent()) {
+                return text;
+            }
         }
         status = core::IpcReadStatus::BusyExhausted;
         return {};
@@ -450,15 +479,20 @@ public:
             result.seq = ReadLong(state_->raw_seq);
             result.generation = composition_generation();
             result.text = raw_keys(result.status, &result.attempts, &result.version);
-            result.coherent = !(foreground & 1) && foreground == ReadLong(state_->foreground_version) &&
+            result.coherent = !(foreground & 1) &&
+                              foreground == ReadLong(state_->foreground_version) &&
                               result.status != core::IpcReadStatus::BusyExhausted && IsCurrent();
-            if (result.coherent || result.status == core::IpcReadStatus::BusyExhausted) break;
+            if (result.coherent || result.status == core::IpcReadStatus::BusyExhausted) {
+                break;
+            }
         }
         return result;
     }
 
     core::CompositionContext ReadCompositionContext() const {
-        if (!IsCurrent()) return {};
+        if (!IsCurrent()) {
+            return {};
+        }
         for (int attempt = 0; attempt < 4; ++attempt) {
             const LONG version = InterlockedCompareExchange(&state_->foreground_version, 0, 0);
             if ((version & 1) != 0) {
@@ -495,14 +529,20 @@ public:
         }
         const auto start = IpcClockNow();
         result.wait = WaitForSingleObject(reset_mutex_, 10);
-        if (result.wait == WAIT_FAILED) result.error = GetLastError();
+        if (result.wait == WAIT_FAILED) {
+            result.error = GetLastError();
+        }
         result.waited_ticks = IpcClockNow() - start;
-        if (result.wait != WAIT_OBJECT_0 && result.wait != WAIT_ABANDONED) return result;
+        if (result.wait != WAIT_OBJECT_0 && result.wait != WAIT_ABANDONED) {
+            return result;
+        }
         if (IsCurrent()) {
             auto& queue = state_->external_resets;
             result.count_before = queue.count;
             result.head_before = queue.head;
-            if (result.wait == WAIT_ABANDONED) core::ResetQueueSanitizeAfterAbandon(queue);
+            if (result.wait == WAIT_ABANDONED) {
+                core::ResetQueueSanitizeAfterAbandon(queue);
+            }
             result.count_after = queue.count;
             result.head_after = queue.head;
             core::ResetQueuePush(queue, pid, hwnd, generation, &result.push);
@@ -531,7 +571,9 @@ public:
         WriteServiceState([&] { state_->resolved_profile.Write(snap); });
     }
     void MarkServiceLocalEntry() {
-        if (IsCurrent()) InterlockedIncrement64(&state_->service_local_entries);
+        if (IsCurrent()) {
+            InterlockedIncrement64(&state_->service_local_entries);
+        }
     }
     void MarkServiceCall() {
         if (IsCurrent()) {
@@ -550,9 +592,13 @@ private:
     template <typename Update>
     bool WriteServiceState(Update&& update) {
         LastErrorGuard guard;
-        if (!service_mutex_ || !IsCurrent()) return false;
+        if (!service_mutex_ || !IsCurrent()) {
+            return false;
+        }
         const DWORD wait = WaitForSingleObject(service_mutex_, 0);
-        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return false;
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+            return false;
+        }
         const bool current = IsCurrent();
         if (current) {
             if (wait == WAIT_ABANDONED) {
@@ -596,15 +642,14 @@ public:
         DWORD size = 0;
         GetTokenInformation(token, TokenUser, nullptr, 0, &size);
         std::vector<unsigned char> user(size);
-        const BOOL ok = size &&
-            GetTokenInformation(token, TokenUser, user.data(), size, &size);
+        const BOOL ok = size && GetTokenInformation(token, TokenUser, user.data(), size, &size);
         CloseHandle(token);
         LPWSTR sid = nullptr;
-        if (!ok || !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid,
-                                          &sid)) {
+        if (!ok ||
+            !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, &sid)) {
             return;
         }
-        SetDescriptor(mutex_, sid, L"0x00100001");  // SYNCHRONIZE | MUTEX_MODIFY_STATE
+        SetDescriptor(mutex_, sid, L"0x00100001");    // SYNCHRONIZE | MUTEX_MODIFY_STATE
         SetDescriptor(mapping_, sid, L"0x00000006");  // SECTION_MAP_READ | SECTION_MAP_WRITE
         LocalFree(sid);
     }
@@ -623,11 +668,11 @@ public:
 private:
     static void SetDescriptor(SECURITY_ATTRIBUTES& attrs, const wchar_t* sid,
                               const wchar_t* rights) {
-        const auto sddl = std::wstring(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;") + rights + L";;;" +
-                          sid + L")S:(ML;;NW;;;ME)";
+        const auto sddl = std::wstring(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;") + rights + L";;;" + sid +
+                          L")S:(ML;;NW;;;ME)";
         PSECURITY_DESCRIPTOR descriptor = nullptr;
-        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+                                                                 &descriptor, nullptr)) {
             attrs.lpSecurityDescriptor = descriptor;
         }
     }
@@ -642,7 +687,8 @@ public:
     bool Start(DWORD& error_out) {
         error_out = ERROR_SUCCESS;
         ControlIpcSecurity security;
-        security_mask_ = (security.mutex() ? 1u : 0u) | (security.mapping() ? 2u : 0u);
+        security_mask_ = (security.mutex() ? core::IpcSecurityMask::kMutex : 0u) |
+                         (security.mapping() ? core::IpcSecurityMask::kMapping : 0u);
         owner_ = CreateMutexW(security.mutex(), FALSE, kLoaderMutex);
         if (!owner_) {
             error_out = GetLastError();
@@ -695,7 +741,9 @@ public:
         auto* bytes = reinterpret_cast<unsigned char*>(state_);
         constexpr auto first_field = offsetof(ControlBlock, insert_enabled);
         std::memset(bytes + first_field, 0, offsetof(ControlBlock, diag_pool) - first_field);
-        if (!reused_mapping_) state_->diag_pool = {};
+        if (!reused_mapping_) {
+            state_->diag_pool = {};
+        }
         drop_baseline_normal_ = state_->diag_pool.normal.Drops();
         drop_baseline_priority_ = state_->diag_pool.priority.Drops();
         core::ResetQueueInit(state_->external_resets);
@@ -706,7 +754,8 @@ public:
         GetSystemTimeAsFileTime(&ft);
         const auto wall = (static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
         session_ = (wall ^ (static_cast<std::uint64_t>(origin.QuadPart) << 17) ^
-                    (static_cast<std::uint64_t>(GetCurrentProcessId()) << 32)) | 1;
+                    (static_cast<std::uint64_t>(GetCurrentProcessId()) << 32)) |
+                   1;
         unix_origin_us_ = static_cast<std::int64_t>(wall / 10) - 11644473600000000LL;
         InterlockedExchange(&state_->magic, kControlMagic);
         InterlockedExchange(&state_->mapping_size, sizeof(ControlBlock));
@@ -732,8 +781,12 @@ public:
         if (mapping_) {
             CloseHandle(mapping_);
         }
-        if (reset_mutex_) CloseHandle(reset_mutex_);
-        if (service_mutex_) CloseHandle(service_mutex_);
+        if (reset_mutex_) {
+            CloseHandle(reset_mutex_);
+        }
+        if (service_mutex_) {
+            CloseHandle(service_mutex_);
+        }
         if (owns_mutex_) {
             ReleaseMutex(owner_);
         }
@@ -763,11 +816,15 @@ public:
         const auto priority = state_->diag_pool.priority.Drops() - drop_baseline_priority_;
         return static_cast<std::uint64_t>(normal) + priority;
     }
-    bool TraceEnabled() const noexcept { return (ReadLong(state_->diag_config_epoch) & 1) != 0; }
+    bool TraceEnabled() const noexcept {
+        return (ReadLong(state_->diag_config_epoch) & kTraceEnabledEpochBit) != 0;
+    }
     bool SetTraceEnabled(bool enabled) noexcept {
         // Collector is the only writer. The epoch's low bit is the effective
         // setting so producers read the flag and its epoch in one operation.
-        if (TraceEnabled() == enabled) return false;
+        if (TraceEnabled() == enabled) {
+            return false;
+        }
         InterlockedExchange(&state_->diag_trace_enabled, enabled);
         InterlockedIncrement(&state_->diag_config_epoch);
         return true;
@@ -801,8 +858,8 @@ public:
     bool FullPinyinBridge() const {
         return state_ && InterlockedCompareExchange(&state_->full_pinyin_bridge, 0, 0) != 0;
     }
-    LONG PublishRawKeys(std::string_view keys, std::uint64_t generation,
-                        DWORD pid, DWORD tid, std::uint64_t hwnd) {
+    LONG PublishRawKeys(std::string_view keys, std::uint64_t generation, DWORD pid, DWORD tid,
+                        std::uint64_t hwnd) {
         if (!state_) {
             return 0;
         }
@@ -818,7 +875,9 @@ public:
         InterlockedExchange(&state_->active_seq, seq);
         InterlockedIncrement(&state_->foreground_version);
         InterlockedIncrement64(&state_->raw_publishes);
-        if (!keys.empty()) InterlockedIncrement64(&state_->non_empty_raw_publishes);
+        if (!keys.empty()) {
+            InterlockedIncrement64(&state_->non_empty_raw_publishes);
+        }
         return seq;
     }
 
@@ -831,11 +890,9 @@ public:
         return true;
     }
 
-    bool CompositionActive() const {
-        return state_ && (ReadCompositionState(*state_) & 1) != 0;
-    }
+    bool CompositionActive() const { return state_ && (ReadCompositionState(*state_) & 1) != 0; }
     core::FixedResetBatch DrainExternalResets(std::int32_t& cursor_seq,
-                                               ResetIpcResult& status) const {
+                                              ResetIpcResult& status) const {
         LastErrorGuard guard;
         if (!state_ || !reset_mutex_) {
             return {};
@@ -843,22 +900,26 @@ public:
         // Leave a busy queue for the next key without waiting in the LL hook.
         const auto start = IpcClockNow();
         status.wait = WaitForSingleObject(reset_mutex_, 0);
-        if (status.wait == WAIT_FAILED) status.error = GetLastError();
+        if (status.wait == WAIT_FAILED) {
+            status.error = GetLastError();
+        }
         status.waited_ticks = IpcClockNow() - start;
-        if (status.wait != WAIT_OBJECT_0 && status.wait != WAIT_ABANDONED) return {};
+        if (status.wait != WAIT_OBJECT_0 && status.wait != WAIT_ABANDONED) {
+            return {};
+        }
         auto& queue = state_->external_resets;
         status.count_before = queue.count;
         status.head_before = queue.head;
-        if (status.wait == WAIT_ABANDONED) core::ResetQueueSanitizeAfterAbandon(queue);
+        if (status.wait == WAIT_ABANDONED) {
+            core::ResetQueueSanitizeAfterAbandon(queue);
+        }
         status.count_after = queue.count;
         status.head_after = queue.head;
         auto events = core::ResetQueueDrainFixed(queue, cursor_seq);
         ReleaseMutex(reset_mutex_);
         return events;
     }
-    LONG RawSeq() const {
-        return state_ ? InterlockedCompareExchange(&state_->raw_seq, 0, 0) : 0;
-    }
+    LONG RawSeq() const { return state_ ? InterlockedCompareExchange(&state_->raw_seq, 0, 0) : 0; }
     LONG CacheReadySeq() const {
         return state_ ? InterlockedCompareExchange(&state_->cache_ready_seq, 0, 0) : 0;
     }
@@ -868,7 +929,9 @@ public:
     }
     std::string CandidateReadyCode(core::IpcReadStatus& status, unsigned* attempts,
                                    LONG* version) const {
-        if (state_) return state_->candidate_ready_code.Read(status, attempts, version);
+        if (state_) {
+            return state_->candidate_ready_code.Read(status, attempts, version);
+        }
         status = core::IpcReadStatus::BusyExhausted;
         return {};
     }

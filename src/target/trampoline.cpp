@@ -44,8 +44,8 @@ void* AllocateRelayNear(const unsigned char* near_address, DWORD& error) {
     constexpr auto distance = static_cast<std::uintptr_t>(INT32_MAX);
     const auto bottom = reinterpret_cast<std::uintptr_t>(system.lpMinimumApplicationAddress);
     auto cursor = ip > distance ? std::max(bottom, ip - distance) : bottom;
-    const auto top = std::min(
-        ip + distance, reinterpret_cast<std::uintptr_t>(system.lpMaximumApplicationAddress));
+    const auto top = std::min(ip + distance,
+                              reinterpret_cast<std::uintptr_t>(system.lpMaximumApplicationAddress));
     const auto page_size = system.dwPageSize;
 
     MEMORY_BASIC_INFORMATION region{};
@@ -71,11 +71,12 @@ void* AllocateRelayNear(const unsigned char* near_address, DWORD& error) {
 }
 
 DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
-                     const std::array<unsigned char, 5>& original_bytes,
-                     DetourCallback callback, const unsigned char*& installed_relay,
-                     PatchInstallStage* observation) {
+                     const std::array<unsigned char, 5>& original_bytes, DetourCallback callback,
+                     const unsigned char*& installed_relay, PatchInstallStage* observation) {
     const auto note = [observation](PatchInstallStage stage) {
-        if (observation) *observation = stage;
+        if (observation) {
+            *observation = stage;
+        }
     };
     note(PatchInstallStage::OriginalBytes);
     if (!HasOriginalBytes(site, original_bytes)) {
@@ -205,12 +206,14 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
     return ERROR_SUCCESS;
 }
 
-DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
-                             std::size_t call_offset, const unsigned char* original_target,
-                             CountCallback callback, const unsigned char*& installed_relay,
-                     PatchInstallStage* observation) {
+DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block, std::size_t call_offset,
+                             const unsigned char* original_target, CountCallback callback,
+                             const unsigned char*& installed_relay,
+                             PatchInstallStage* observation) {
     const auto note = [observation](PatchInstallStage stage) {
-        if (observation) *observation = stage;
+        if (observation) {
+            *observation = stage;
+        }
     };
     note(PatchInstallStage::OriginalBytes);
     if (call_offset != 3) {
@@ -234,9 +237,9 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
 
     // RCX already holds `result`; pass `engine` (RDI) as RDX.
     unsigned char relay[] = {
-        0x48, 0x8b, 0xd7,             // mov rdx, rdi
-        0xff, 0x25, 0, 0, 0, 0,       // jmp qword ptr [rip]
-        0, 0, 0, 0, 0, 0, 0, 0,
+        0x48, 0x8b, 0xd7,           // mov rdx, rdi
+        0xff, 0x25, 0,    0, 0, 0,  // jmp qword ptr [rip]
+        0,    0,    0,    0, 0, 0, 0, 0,
     };
     const auto destination = reinterpret_cast<std::uintptr_t>(callback);
     std::memcpy(relay + sizeof(relay) - sizeof(destination), &destination, sizeof(destination));

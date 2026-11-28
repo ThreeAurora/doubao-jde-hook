@@ -17,8 +17,8 @@ namespace doubao_table::loader {
 
 class TrayApp {
 public:
-    TrayApp(const std::wstring& exe_path, ipc::ControlOwner* control,
-            ServiceManager* service, KeyboardProcessor* keyboard, DiagCollector& diagnostics);
+    TrayApp(const std::wstring& exe_path, ipc::ControlOwner* control, ServiceManager* service,
+            KeyboardProcessor* keyboard, DiagCollector& diagnostics);
 
     int Run(HINSTANCE instance);
 

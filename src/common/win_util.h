@@ -12,14 +12,28 @@ namespace doubao_table::common {
 
 #ifdef _WIN32
 
+inline std::wstring ReadEnvVar(const wchar_t* name) {
+    const DWORD required = GetEnvironmentVariableW(name, nullptr, 0);
+    if (required == 0) {
+        return {};
+    }
+    std::wstring value(required, L'\0');
+    const DWORD length = GetEnvironmentVariableW(name, value.data(), required);
+    if (length == 0 || length >= required) {
+        return {};
+    }
+    value.resize(length);
+    return value;
+}
+
 inline std::wstring Utf8ToWide(std::string_view text) {
     if (text.empty() || text.size() > static_cast<std::size_t>(INT_MAX) / sizeof(wchar_t) ||
         text.find('\0') != std::string_view::npos) {
         return {};
     }
     const int bytes = static_cast<int>(text.size());
-    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), bytes,
-                                           nullptr, 0);
+    const int length =
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), bytes, nullptr, 0);
     if (length <= 0) {
         return {};
     }
@@ -41,8 +55,8 @@ inline std::string WideToUtf8(const wchar_t* text, std::size_t length) {
         return {};
     }
     std::string out(static_cast<std::size_t>(needed), '\0');
-    if (WideCharToMultiByte(CP_UTF8, 0, text, static_cast<int>(length), out.data(), needed,
-                            nullptr, nullptr) != needed) {
+    if (WideCharToMultiByte(CP_UTF8, 0, text, static_cast<int>(length), out.data(), needed, nullptr,
+                            nullptr) != needed) {
         return {};
     }
     return out;

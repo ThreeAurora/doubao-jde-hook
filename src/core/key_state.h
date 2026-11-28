@@ -6,7 +6,17 @@
 namespace doubao_table::core {
 
 enum class RawKey {
-    Letter, Shift, CapsLock, Space, Enter, Digit, Backspace, Escape, Punctuation, Other
+    Letter,
+    Shift,
+    CapsLock,
+    Space,
+    Enter,
+    Digit,
+    Backspace,
+    Escape,
+    Punctuation,
+    Other,
+    Count,
 };
 
 struct RawKeyEvent {
@@ -17,7 +27,12 @@ struct RawKeyEvent {
     bool shortcut = false;
 };
 
-enum class RawKeyEffect { None, Changed, Appended, FlushLiteral };
+enum class RawKeyEffect {
+    None,
+    Changed,
+    Appended,
+    FlushLiteral
+};
 
 struct RawKeyResult {
     RawKeyEffect effect = RawKeyEffect::None;
@@ -36,8 +51,9 @@ public:
     void SelectionPending() { selection_pending_ = true; }
     void ResetSelection() { selection_pending_ = false; }
     unsigned StateBits() const {
-        return (caps_lock_ ? 1u : 0u) | (caps_key_down_ ? 2u : 0u) |
-               (selection_pending_ ? 4u : 0u);
+        return (caps_lock_ ? KeyStateBits::kCapsLock : 0u) |
+               (caps_key_down_ ? KeyStateBits::kCapsKeyDown : 0u) |
+               (selection_pending_ ? KeyStateBits::kSelectionPending : 0u);
     }
 
 private:

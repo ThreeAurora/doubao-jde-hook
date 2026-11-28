@@ -79,7 +79,14 @@ inline void ResetQueueSanitizeAfterAbandon(ResetQueueData& q) {
     }
 }
 
-enum class ResetPushOutcome : std::uint8_t { Failed, New, Coalesced, Evicted, Stale };
+enum class ResetPushOutcome : std::uint8_t {
+    Failed,
+    New,
+    Coalesced,
+    Evicted,
+    Stale,
+    Count,
+};
 struct ResetPushResult {
     std::int32_t seq = 0;
     std::uint32_t depth = 0;
@@ -91,7 +98,8 @@ struct ResetPushResult {
 // Coalesces each (pid, hwnd) to its latest generation. When all kCapacity
 // distinct slots are full, explicitly evicts the oldest entry.
 inline std::int32_t ResetQueuePush(ResetQueueData& q, std::uint32_t pid, std::uint64_t hwnd,
-                                   std::uint64_t generation = 0, ResetPushResult* result = nullptr) {
+                                   std::uint64_t generation = 0,
+                                   ResetPushResult* result = nullptr) {
     if (q.head >= ResetQueueData::kCapacity || q.count > ResetQueueData::kCapacity) {
         ResetQueueSanitizeAfterAbandon(q);
     }
@@ -105,7 +113,9 @@ inline std::int32_t ResetQueuePush(ResetQueueData& q, std::uint32_t pid, std::ui
             if (generation >= entry.generation) {
                 entry.generation = generation;
                 entry.seq = seq;
-                if (result) *result = {seq, q.count, 0, ResetPushOutcome::Coalesced};
+                if (result) {
+                    *result = {seq, q.count, 0, ResetPushOutcome::Coalesced};
+                }
             } else if (result) {
                 *result = {0, q.count, 0, ResetPushOutcome::Stale};
             }
@@ -123,8 +133,10 @@ inline std::int32_t ResetQueuePush(ResetQueueData& q, std::uint32_t pid, std::ui
     const std::uint32_t tail = (q.head + q.count) % ResetQueueData::kCapacity;
     q.entries[tail] = ResetQueueEntry{seq, pid, hwnd, generation};
     ++q.count;
-    if (result) *result = {seq, q.count, evicted_seq,
-                           evicted_seq ? ResetPushOutcome::Evicted : ResetPushOutcome::New};
+    if (result) {
+        *result = {seq, q.count, evicted_seq,
+                   evicted_seq ? ResetPushOutcome::Evicted : ResetPushOutcome::New};
+    }
     return seq;
 }
 
@@ -137,8 +149,7 @@ struct FixedResetBatch {
 };
 
 // Drain under external mutex protection. RawBuffer work runs after unlocking.
-inline FixedResetBatch ResetQueueDrainFixed(ResetQueueData& q,
-                                                       std::int32_t& cursor_seq) {
+inline FixedResetBatch ResetQueueDrainFixed(ResetQueueData& q, std::int32_t& cursor_seq) {
     if (q.head >= ResetQueueData::kCapacity || q.count > ResetQueueData::kCapacity) {
         ResetQueueSanitizeAfterAbandon(q);
     }
@@ -154,10 +165,9 @@ inline FixedResetBatch ResetQueueDrainFixed(ResetQueueData& q,
     }
     // Coalesced entries may have a refreshed seq out of slot order; sort by seq
     // so downstream consumers always see strictly monotonic sequence numbers.
-    std::sort(out.events.begin(), out.events.begin() + out.count,
-              [](const ExternalResetEvent& a, const ExternalResetEvent& b) {
-                  return a.seq < b.seq;
-              });
+    std::sort(
+        out.events.begin(), out.events.begin() + out.count,
+        [](const ExternalResetEvent& a, const ExternalResetEvent& b) { return a.seq < b.seq; });
     if (out.count) {
         cursor_seq = out.events[out.count - 1].seq;
     }

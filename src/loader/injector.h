@@ -54,7 +54,7 @@ private:
     void RefreshActiveProfile(DWORD pid);
     void UpdateNativeSelection(DWORD pid);
     bool ResolveHealthCheckContract(DWORD pid, target::ResolvedProfileSnapshot& out,
-                                    unsigned* source = nullptr) const;
+                                    core::ServiceContractSource* source = nullptr) const;
 
     static DWORD WINAPI WatchThreadProc(LPVOID param);
     static DWORD WINAPI SweepThreadProc(LPVOID param);
@@ -77,7 +77,8 @@ private:
         FILETIME creation_time;
         HHOOK hook;
     };
-    void RemoveClientRegistration(const ClientThreadHook& entry, unsigned source);
+    void RemoveClientRegistration(const ClientThreadHook& entry,
+                                  core::ClientUninstallSource source);
     std::vector<ClientThreadHook> client_hooks_;
 
     std::atomic<bool> stop_watch_{false};
@@ -91,7 +92,7 @@ private:
     DWORD last_registration_error_ = ERROR_SUCCESS;
     DWORD last_registration_tid_ = 0;
     DWORD last_health_pid_ = 0;
-    int last_health_status_ = -1;
+    core::IntegrityResult last_health_status_ = core::IntegrityResult::Count;
 };
 
 }  // namespace doubao_table::loader

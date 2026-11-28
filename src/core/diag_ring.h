@@ -18,10 +18,11 @@ namespace diag_atomic {
 // The storage is a fixed-width integer in the shared ABI. All accesses after
 // publication use full-barrier Windows interlocked operations or host atomics.
 inline std::uint32_t CompareExchange(std::uint32_t& word, std::uint32_t value,
-                                    std::uint32_t expected) noexcept {
+                                     std::uint32_t expected) noexcept {
 #ifdef _WIN32
-    return static_cast<std::uint32_t>(_InterlockedCompareExchange(
-        reinterpret_cast<volatile long*>(&word), static_cast<long>(value), static_cast<long>(expected)));
+    return static_cast<std::uint32_t>(
+        _InterlockedCompareExchange(reinterpret_cast<volatile long*>(&word),
+                                    static_cast<long>(value), static_cast<long>(expected)));
 #else
     __atomic_compare_exchange_n(&word, &expected, value, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     return expected;
@@ -43,21 +44,39 @@ inline void Store(std::uint32_t& word, std::uint32_t value) noexcept {
 }
 inline std::uint32_t FetchAdd(std::uint32_t& word, std::uint32_t value) noexcept {
 #ifdef _WIN32
-    return static_cast<std::uint32_t>(_InterlockedExchangeAdd(
-        reinterpret_cast<volatile long*>(&word), static_cast<long>(value)));
+    return static_cast<std::uint32_t>(
+        _InterlockedExchangeAdd(reinterpret_cast<volatile long*>(&word), static_cast<long>(value)));
 #else
     return __atomic_fetch_add(&word, value, __ATOMIC_RELAXED);
 #endif
 }
 }  // namespace diag_atomic
 
-enum DiagSlotState : std::uint32_t { Free, Writing, Ready, Reading };
+enum DiagSlotState : std::uint32_t {
+    Free,
+    Writing,
+    Ready,
+    Reading
+};
 struct DiagSlot {
     std::uint32_t state;
     std::uint32_t claim;
     DiagEvent event;
 };
 static_assert(sizeof(DiagSlot) == 128 && offsetof(DiagSlot, event) == 8);
+
+namespace diag_atomic {
+
+inline bool TryPop(DiagSlot& slot, DiagEvent& event) noexcept {
+    if (CompareExchange(slot.state, Reading, Ready) != Ready) {
+        return false;
+    }
+    event = slot.event;
+    Store(slot.state, Free);
+    return true;
+}
+
+}  // namespace diag_atomic
 
 template <std::size_t Capacity>
 struct DiagSlots {
@@ -81,20 +100,23 @@ struct DiagSlots {
     }
 
     static bool TryPop(DiagSlot& slot, DiagEvent& event) noexcept {
-        if (diag_atomic::CompareExchange(slot.state, Reading, Ready) != Ready) {
-            return false;
-        }
-        event = slot.event;
-        diag_atomic::Store(slot.state, Free);
-        return true;
+        return diag_atomic::TryPop(slot, event);
     }
 
     std::uint32_t Drops() const noexcept { return diag_atomic::Load(drop_busy); }
 };
 
 struct DiagTransportPool {
-    DiagSlots<512> normal;
-    DiagSlots<128> priority;
+    static constexpr std::size_t kNormalCapacity = 512;
+    static constexpr std::size_t kPriorityCapacity = 128;
+    static constexpr std::size_t kTotalCapacity = kNormalCapacity + kPriorityCapacity;
+
+    DiagSlots<kNormalCapacity> normal;
+    DiagSlots<kPriorityCapacity> priority;
+
+    static bool TryPop(DiagSlot& slot, DiagEvent& event) noexcept {
+        return diag_atomic::TryPop(slot, event);
+    }
 
     bool TryPush(const DiagEvent& event) noexcept {
         const bool lifecycle = event.event_id == DiagEventId::SessionStart ||
@@ -102,8 +124,8 @@ struct DiagTransportPool {
                                event.event_id == DiagEventId::IpcOwnerStart ||
                                event.event_id == DiagEventId::DiagTransport ||
                                event.event_id == DiagEventId::DiagCoverage;
-        return event.level <= DiagLevel::Warn || lifecycle ?
-            priority.TryPush(event) : normal.TryPush(event);
+        return event.level <= DiagLevel::Warn || lifecycle ? priority.TryPush(event)
+                                                           : normal.TryPush(event);
     }
 
     template <class Visitor>
@@ -125,9 +147,17 @@ public:
 
     void Record(const DiagEvent& event) {
         switch (event.role) {
-            case DiagRole::Loader: loader_.Record(event); break;
-            case DiagRole::Service: service_.Record(event); break;
-            case DiagRole::Client: client_.Record(event); break;
+            case DiagRole::Loader:
+                loader_.Record(event);
+                break;
+            case DiagRole::Service:
+                service_.Record(event);
+                break;
+            case DiagRole::Client:
+                client_.Record(event);
+                break;
+            case DiagRole::Count:
+                break;
         }
     }
 
@@ -157,8 +187,9 @@ private:
         void Record(const DiagEvent& event) { events[count++ % Capacity] = event; }
         std::uint64_t Overwritten() const { return count > Capacity ? count - Capacity : 0; }
         void CopyTo(std::vector<DiagEvent>& out) const {
-            out.insert(out.end(), events.begin(), events.begin() +
-                       static_cast<std::size_t>(std::min<std::uint64_t>(count, Capacity)));
+            out.insert(out.end(), events.begin(),
+                       events.begin() +
+                           static_cast<std::size_t>(std::min<std::uint64_t>(count, Capacity)));
         }
     };
 

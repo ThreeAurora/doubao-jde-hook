@@ -1,6 +1,8 @@
 #pragma once
 
 #ifdef _WIN64
+#include "core/diag_event.h"
+
 #include <windows.h>
 
 #include <array>
@@ -10,11 +12,7 @@
 
 namespace doubao_table::target {
 
-enum class HookStrategy {
-    Unknown,
-    PagingCountCallPatch,   // Doubao v1.0.0.23
-    CandidateBuilderDetour, // Doubao v1.1.1.12
-};
+using core::HookStrategy;
 
 // Single source of truth for Doubao ImeService.exe binary layout & capabilities.
 // Shared by both Loader (health check, native selection check) and Service Hook.
@@ -26,9 +24,9 @@ struct DoubaoProfile {
     DWORD timestamp = 0;
     DWORD image_size = 0;
 
-    bool native_selection = false;       // Does Doubao handle ;/' natively?
-    bool can_call_input_state = false;   // False on v1.1.1.12 (re-entering deadlocks!)
-    bool has_page_size_field = false;    // False on v1.1.1.12 (avoids reading engine+0!)
+    bool native_selection = false;      // Does Doubao handle ;/' natively?
+    bool can_call_input_state = false;  // False on v1.1.1.12 (re-entering deadlocks!)
+    bool has_page_size_field = false;   // False on v1.1.1.12 (avoids reading engine+0!)
 
     // Hook site RVAs and expected signatures.
     std::size_t hook_site_rva = 0;
@@ -61,9 +59,7 @@ struct NativeString {
     std::size_t size = 0;
     std::size_t capacity = 16 / sizeof(Char) - 1;
 
-    const Char* data() const {
-        return capacity < 16 / sizeof(Char) ? storage.local : storage.heap;
-    }
+    const Char* data() const { return capacity < 16 / sizeof(Char) ? storage.local : storage.heap; }
 };
 
 struct NativeSyllables {
@@ -93,7 +89,7 @@ bool DetectProfileFromFile(const std::wstring& exe_path, DoubaoProfile& out);
 
 // Validate hook site bytes and resolve native function addresses (with .pdata fallback).
 struct LayoutObservation {
-    unsigned stage = 0;
+    core::LayoutVerifyStage stage = core::LayoutVerifyStage::None;
     unsigned matches = 0;
 };
 bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile,
@@ -111,7 +107,7 @@ struct PatchObservation {
     DWORD error = ERROR_SUCCESS;
     std::size_t site_read = 0;
     std::size_t relay_read = 0;
-    unsigned stage = 0;
+    core::IntegrityStage stage = core::IntegrityStage::NotRun;
 };
 bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
                              const struct ResolvedProfileSnapshot& contract,

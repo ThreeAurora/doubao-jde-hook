@@ -23,8 +23,7 @@ enum class ExactDoubaoVersion {
 // Unknown builds are strictly rejected because internal struct layouts (engine,
 // ranked_result, candidate fields, input_state deadlock semantics) cannot be
 // proven by code signatures alone.
-inline ExactDoubaoVersion MatchExactDoubaoPe(std::uint16_t machine,
-                                             std::uint32_t timestamp,
+inline ExactDoubaoVersion MatchExactDoubaoPe(std::uint16_t machine, std::uint32_t timestamp,
                                              std::uint32_t image_size) {
     if (machine != kImageMachineAmd64) {
         return ExactDoubaoVersion::Unsupported;
@@ -37,6 +36,9 @@ inline ExactDoubaoVersion MatchExactDoubaoPe(std::uint16_t machine,
     }
     return ExactDoubaoVersion::Unsupported;
 }
+
+inline constexpr std::size_t kDetourPatchSize = 5;
+inline constexpr std::size_t kPagingPatchSize = 8;
 
 inline constexpr std::array<unsigned char, 4> kDetourRelayPrologue{0x55, 0x48, 0x89, 0xe5};
 inline constexpr std::array<unsigned char, 4> kPagingCallPrefix{0x48, 0x8b, 0xce, 0xe8};
@@ -83,9 +85,8 @@ inline bool MatchesDetourRelayPrologue(const unsigned char* relay, std::size_t s
 // Pure validator for v1.0.0.23 8-byte `mov rcx, rsi; call rel32` call block.
 // Returns true ONLY when the prefix matches AND the decoded call target differs
 // from the unpatched original `candidate_count` address.
-inline bool ValidatePagingCallBlockPatch(const unsigned char block[8],
-                                         std::uintptr_t site_address,
-                                         std::size_t call_offset,
+inline bool ValidatePagingCallBlockPatch(const unsigned char block[kPagingPatchSize],
+                                         std::uintptr_t site_address, std::size_t call_offset,
                                          std::uintptr_t original_target_address,
                                          std::uintptr_t& decoded_target_out) {
     decoded_target_out = 0;
@@ -97,8 +98,7 @@ inline bool ValidatePagingCallBlockPatch(const unsigned char block[8],
     }
     std::int32_t displacement = 0;
     std::memcpy(&displacement, block + call_offset + 1, sizeof(displacement));
-    const std::intptr_t next_ip =
-        static_cast<std::intptr_t>(site_address + call_offset + 5);
+    const std::intptr_t next_ip = static_cast<std::intptr_t>(site_address + call_offset + 5);
     const auto target = static_cast<std::uintptr_t>(next_ip + displacement);
     decoded_target_out = target;
     return target != 0 && target != original_target_address;

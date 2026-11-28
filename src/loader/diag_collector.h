@@ -5,6 +5,7 @@
 #include "loader/diag_writer.h"
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <thread>
 
@@ -19,7 +20,7 @@ public:
     bool Stop();
     void SetSessionPaths(const std::wstring& app, const std::wstring& payload,
                          const std::wstring& scheme);
-    void Pulse(unsigned stage) noexcept;
+    void Pulse(core::PumpStage stage) noexcept;
     void ToggleTrace() noexcept;
     void RequestSnapshot() noexcept;
     bool TraceEnabled() const noexcept { return control_.TraceEnabled(); }
@@ -29,6 +30,13 @@ public:
 private:
     struct Collection;
     void Run() noexcept;
+    void DrainPool(std::uint64_t now);
+    bool CheckPumpGap(std::uint64_t pump_age, bool stopping);
+    void UpdateTraceConfig(std::uint64_t now);
+    void SampleHealth(std::uint64_t now, std::uint64_t pump_age, bool stopping);
+    void ReportHealthSummary(std::uint64_t now, bool stopping, std::uint64_t diag_drops,
+                             std::uint32_t local_drops, bool service_observed);
+    void ProcessSnapshots(std::uint64_t now, bool stopping);
 
     ipc::ControlOwner& control_;
     DiagWriter writer_;
@@ -38,7 +46,7 @@ private:
     HANDLE wake_ = nullptr;
     std::atomic<bool> stopping_{false};
     std::atomic<std::uint64_t> pump_ms_{0};
-    std::atomic<unsigned> pump_stage_{0};
+    std::atomic<core::PumpStage> pump_stage_{core::PumpStage::Idle};
     std::atomic<unsigned> trace_toggles_{0};
     std::atomic<bool> manual_snapshot_{false};
 };

@@ -5,8 +5,8 @@
 namespace doubao_table::core {
 namespace {
 
-bool MatchesTarget(std::uint32_t slot_pid, std::uint64_t slot_window,
-                   std::uint32_t target_pid, std::uint64_t target_window) {
+bool MatchesTarget(std::uint32_t slot_pid, std::uint64_t slot_window, std::uint32_t target_pid,
+                   std::uint64_t target_window) {
     if (target_window != 0) {
         // When a non-zero HWND is specified, never match a different window
         // solely because it shares the same PID.
@@ -25,15 +25,19 @@ bool IsStale(const RawWindowSlot& slot, const ExternalResetEvent& ev) {
 }  // namespace
 
 RawWindowSlot& RawBufferManager::SlotFor(std::uint32_t pid, std::uint64_t window_id,
-                                        RawSlotChange* change) {
+                                         RawSlotChange* change) {
     for (auto& slot : slots_) {
         if (slot.pid == pid && slot.window_id == window_id) {
-            if (change) change->existing = true;
+            if (change) {
+                change->existing = true;
+            }
             return slot;
         }
     }
     if (slots_.size() >= kMaxWindows) {
-        if (change) change->evicted_slots = slots_.size();
+        if (change) {
+            change->evicted_slots = slots_.size();
+        }
         slots_.clear();
     }
     slots_.push_back(RawWindowSlot{pid, window_id, {}, 0, generation_});
@@ -50,22 +54,23 @@ const RawWindowSlot* RawBufferManager::FindSlot(std::uint32_t pid, std::uint64_t
 }
 
 void RawBufferManager::ConsumePendingFor(RawWindowSlot& slot, RawSlotChange* change) {
-    pending_resets_.erase(
-        std::remove_if(pending_resets_.begin(), pending_resets_.end(),
-                       [&](const ExternalResetEvent& pending) {
-                           if (!MatchesTarget(slot.pid, slot.window_id, pending.pid,
-                                              pending.window_id)) {
-                               return false;
-                           }
-                           if (!IsStale(slot, pending)) {
-                               slot.keys.clear();
-                               if (change) ++change->pending_applied;
-                           } else if (change) {
-                               ++change->pending_stale;
-                           }
-                           return true;
-                       }),
-        pending_resets_.end());
+    pending_resets_.erase(std::remove_if(pending_resets_.begin(), pending_resets_.end(),
+                                         [&](const ExternalResetEvent& pending) {
+                                             if (!MatchesTarget(slot.pid, slot.window_id,
+                                                                pending.pid, pending.window_id)) {
+                                                 return false;
+                                             }
+                                             if (!IsStale(slot, pending)) {
+                                                 slot.keys.clear();
+                                                 if (change) {
+                                                     ++change->pending_applied;
+                                                 }
+                                             } else if (change) {
+                                                 ++change->pending_stale;
+                                             }
+                                             return true;
+                                         }),
+                          pending_resets_.end());
 }
 
 bool RawBufferManager::SetForeground(std::uint64_t window_id, std::uint32_t pid,
@@ -81,7 +86,7 @@ bool RawBufferManager::SetForeground(std::uint64_t window_id, std::uint32_t pid,
 }
 
 ResetOutcome RawBufferManager::ConsumeExternalReset(const ExternalResetEvent& ev,
-                                                   RawResetChange* change) {
+                                                    RawResetChange* change) {
     if (ev.seq <= consumed_reset_seq_) {
         return ResetOutcome::IgnoredDuplicate;
     }
@@ -90,9 +95,13 @@ ResetOutcome RawBufferManager::ConsumeExternalReset(const ExternalResetEvent& ev
     // 1. Target is the currently active foreground slot.
     if (MatchesTarget(active_pid_, active_window_, ev.pid, ev.window_id)) {
         auto& slot = SlotFor(active_pid_, active_window_);
-        if (change) change->length_before = slot.keys.size();
+        if (change) {
+            change->length_before = slot.keys.size();
+        }
         if (IsStale(slot, ev)) {
-            if (change) change->length_after = slot.keys.size();
+            if (change) {
+                change->length_after = slot.keys.size();
+            }
             return ResetOutcome::IgnoredStaleGeneration;
         }
         slot.keys.clear();
@@ -111,12 +120,16 @@ ResetOutcome RawBufferManager::ConsumeExternalReset(const ExternalResetEvent& ev
             continue;
         }
         matched = true;
-        if (change) change->length_before += slot.keys.size();
+        if (change) {
+            change->length_before += slot.keys.size();
+        }
         if (!IsStale(slot, ev)) {
             slot.keys.clear();
             cleared_any = true;
         }
-        if (change) change->length_after += slot.keys.size();
+        if (change) {
+            change->length_after += slot.keys.size();
+        }
     }
     if (cleared_any) {
         return ResetOutcome::ClearedBackground;
@@ -126,20 +139,24 @@ ResetOutcome RawBufferManager::ConsumeExternalReset(const ExternalResetEvent& ev
     }
 
     // 3. Target slot does not exist yet: retain pending reset so it is not lost.
-    const auto pending = std::find_if(
-        pending_resets_.begin(), pending_resets_.end(), [&](const ExternalResetEvent& p) {
-            return p.pid == ev.pid && p.window_id == ev.window_id;
-        });
+    const auto pending = std::find_if(pending_resets_.begin(), pending_resets_.end(),
+                                      [&](const ExternalResetEvent& p) {
+                                          return p.pid == ev.pid && p.window_id == ev.window_id;
+                                      });
     if (pending == pending_resets_.end()) {
         if (pending_resets_.size() >= kMaxPendingResets) {
-            if (change) change->pending_evicted_seq = pending_resets_.front().seq;
+            if (change) {
+                change->pending_evicted_seq = pending_resets_.front().seq;
+            }
             pending_resets_.erase(pending_resets_.begin());
         }
         pending_resets_.push_back(ev);
     } else if (ev.generation >= pending->generation) {
         *pending = ev;
     }
-    if (change) change->pending_count = pending_resets_.size();
+    if (change) {
+        change->pending_count = pending_resets_.size();
+    }
     return ResetOutcome::RecordedPending;
 }
 
@@ -179,9 +196,7 @@ void RawBufferManager::BumpGeneration() {
     SlotFor(active_pid_, active_window_).generation = ++generation_;
 }
 
-std::string RawBufferManager::ActiveKeys() const {
-    return std::string(ActiveView());
-}
+std::string RawBufferManager::ActiveKeys() const { return std::string(ActiveView()); }
 
 std::string_view RawBufferManager::ActiveView() const {
     const auto* slot = FindSlot(active_pid_, active_window_);
