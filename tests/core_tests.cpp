@@ -436,9 +436,10 @@ void TestRawBufferAndBridgeEndToEnd() {
     RawBufferManager raw_mgr;
     BridgeSession session;
     constexpr std::uint64_t kHwndA = 0x1001;
+    constexpr std::uint64_t kHwndA2 = 0x1002;  // second window in SAME process A
     constexpr std::uint32_t kPidA = 4001;
-    constexpr std::uint64_t kHwndBg = 0x2002;
-    constexpr std::uint32_t kPidBg = 9999;
+    constexpr std::uint64_t kHwndB = 0x2002;
+    constexpr std::uint32_t kPidB = 9999;
 
     raw_mgr.SetForeground(kHwndA, kPidA);
 
@@ -450,15 +451,24 @@ void TestRawBufferAndBridgeEndToEnd() {
     const auto exp_uiui = ExpandForFullPinyin(raw_mgr.ActiveKeys(), alias, true, 4);
     CommitBridgeSync(session, raw_mgr.Generation(), raw_mgr.ActiveKeys(), exp_uiui.letters);
 
-    // 1. Background process reset MUST NOT clear Window A's active raw buffer!
-    EXPECT(!raw_mgr.ConsumeExternalReset(ExternalResetEvent{1, kPidBg, kHwndBg}));
+    // 1. Background reset from DIFFERENT PID MUST NOT clear active Window A!
+    const std::uint64_t gen_steady = raw_mgr.Generation();
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{1, kPidB, kHwndB}) ==
+           ResetOutcome::RecordedPending);
     EXPECT(raw_mgr.ActiveKeys() == "uiui");
+    EXPECT(raw_mgr.Generation() == gen_steady);
 
-    // 2. Mouse selection commits composition in Window A -> Client fires external reset
-    const std::uint64_t gen_before = raw_mgr.Generation();
-    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{2, kPidA, kHwndA}));
+    // 2. Same-PID, DIFFERENT-HWND background reset MUST NOT clear active Window A!
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{2, kPidA, kHwndA2}) ==
+           ResetOutcome::RecordedPending);
+    EXPECT(raw_mgr.ActiveKeys() == "uiui");
+    EXPECT(raw_mgr.Generation() == gen_steady);
+
+    // 3. Mouse selection commits composition in Window A -> clears active & bumps generation
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{3, kPidA, kHwndA}) ==
+           ResetOutcome::ClearedActive);
     EXPECT(raw_mgr.ActiveKeys().empty());
-    EXPECT(raw_mgr.Generation() > gen_before);
+    EXPECT(raw_mgr.Generation() > gen_steady);
     ResetBridgeSession(session);
 
     // Next key 'w' MUST start fresh ("w"), NEVER "uiuiw"!
@@ -470,11 +480,17 @@ void TestRawBufferAndBridgeEndToEnd() {
     EXPECT(sync_w.letters_to_send == "w");
     CommitBridgeSync(session, raw_mgr.Generation(), raw_mgr.ActiveKeys(), exp_w.letters);
 
-    // 3. Mouse commit then retype the EXACT SAME code "uiui" step-by-step
-    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{3, kPidA, kHwndA}));
+    // 4. Duplicate reset seq MUST be ignored without bumping generation
+    const std::uint64_t gen_dup = raw_mgr.Generation();
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{3, kPidA, kHwndA}) ==
+           ResetOutcome::IgnoredDuplicate);
+    EXPECT(raw_mgr.ActiveKeys() == "w");
+    EXPECT(raw_mgr.Generation() == gen_dup);
+
+    // 5. Mouse commit then retype the EXACT SAME code "uiui" step-by-step
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{4, kPidA, kHwndA}) ==
+           ResetOutcome::ClearedActive);
     EXPECT(raw_mgr.ActiveKeys().empty());
-    // Stale duplicate reset seq=3 must be ignored
-    EXPECT(!raw_mgr.ConsumeExternalReset(ExternalResetEvent{3, kPidA, kHwndA}));
 
     const std::vector<std::string> expected_raws = {"u", "ui", "uiu", "uiui"};
     const std::vector<std::string> expected_sends = {"sh", "i", "sh", "i"};
@@ -493,8 +509,55 @@ void TestRawBufferAndBridgeEndToEnd() {
     }
     EXPECT(simulated_doubao_comp == "shishi");
 
-    // 4. Same-HWND input box switch (same HWND + same PID external reset) clears active raw
-    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{4, kPidA, kHwndA}));
+    // 6. Background slot reset MUST NOT be lost when switching back to B!
+    //    Put "old" into Window B, switch to Window A, type "a", then Window B's reset arrives.
+    raw_mgr.SetForeground(kHwndB, kPidB);
+    for (char ch : std::string("old")) {
+        raw_mgr.AppendLetter(ch);
+    }
+    EXPECT(raw_mgr.ActiveKeys() == "old");
+
+    raw_mgr.SetForeground(kHwndA, kPidA);
+    raw_mgr.ClearActive();
+    raw_mgr.AppendLetter('a');
+    EXPECT(raw_mgr.ActiveKeys() == "a");
+
+    // B's external reset arrives while A is active:
+    // - A MUST keep "a" untouched (ClearedBackground, NOT ClearedActive)
+    // - Returning to B MUST find B cleared, so typing 'd' produces "d", NOT "oldd"!
+    const std::uint64_t gen_a = raw_mgr.Generation();
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{5, kPidB, kHwndB}) ==
+           ResetOutcome::ClearedBackground);
+    EXPECT(raw_mgr.ActiveKeys() == "a");
+    EXPECT(raw_mgr.Generation() == gen_a);
+
+    raw_mgr.SetForeground(kHwndB, kPidB);
+    EXPECT(raw_mgr.ActiveKeys().empty());
+    raw_mgr.AppendLetter('d');
+    EXPECT(raw_mgr.ActiveKeys() == "d");
+
+    // 7. Interleaved dual windows in SAME process A (kHwndA and kHwndA2):
+    raw_mgr.SetForeground(kHwndA2, kPidA);
+    raw_mgr.AppendLetter('x');
+    raw_mgr.SetForeground(kHwndA, kPidA);
+    EXPECT(raw_mgr.ActiveKeys() == "a");
+    // Reset targeting kHwndA2 clears kHwndA2 in background without touching kHwndA ("a")
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{6, kPidA, kHwndA2}) ==
+           ResetOutcome::ClearedBackground);
+    EXPECT(raw_mgr.ActiveKeys() == "a");
+    raw_mgr.SetForeground(kHwndA2, kPidA);
+    EXPECT(raw_mgr.ActiveKeys().empty());
+
+    // 8. Same-HWND, same-PID document switch clears active raw
+    raw_mgr.AppendLetter('z');
+    EXPECT(raw_mgr.ConsumeExternalReset(ExternalResetEvent{7, kPidA, kHwndA2}) ==
+           ResetOutcome::ClearedActive);
+    EXPECT(raw_mgr.ActiveKeys().empty());
+
+    // 9. Same HWND value reused by a DIFFERENT PID MUST NOT inherit old process's slot!
+    raw_mgr.AppendLetter('q');
+    EXPECT(raw_mgr.ActiveKeys() == "q");
+    raw_mgr.SetForeground(kHwndA2, kPidB);
     EXPECT(raw_mgr.ActiveKeys().empty());
 }
 

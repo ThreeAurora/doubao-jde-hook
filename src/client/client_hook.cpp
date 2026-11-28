@@ -52,7 +52,18 @@ std::atomic<bool> g_client_installed{false};
 std::mutex g_bridge_mutex;
 std::unordered_map<std::string, core::BridgeSession> g_sessions;
 thread_local bool tl_in_bridge_sync = false;
-std::atomic<bool> g_last_comp_active{false};
+
+// Saved owner (pid, root HWND) of the currently active composition so that
+// active -> inactive transitions always target the original composition owner
+// even if mouse focus has already moved to another window.
+struct CompositionOwner {
+    bool active = false;
+    DWORD pid = 0;
+    HWND hwnd = nullptr;
+};
+std::mutex g_comp_owner_mutex;
+CompositionOwner g_comp_owner{};
+
 std::once_flag g_scheme_once;
 core::Scheme g_scheme = core::DefaultJdeScheme();
 core::AliasEngine g_aliases;
@@ -432,34 +443,50 @@ void PublishCompositionState() {
         // SyncFullPinyinComposition is performing an internal Esc/replay.
         return;
     }
+    const HWND focus = GetFocus();
     bool active = TsfCompositionActive();
-    if (!active) {
-        const HWND focus = GetFocus();
-        if (focus) {
-            const HIMC ctx = ImmGetContext(focus);
-            if (ctx) {
-                active = ImmGetCompositionStringW(ctx, GCS_COMPSTR, nullptr, 0) > 0;
-                ImmReleaseContext(focus, ctx);
-            }
+    if (!active && focus) {
+        const HIMC ctx = ImmGetContext(focus);
+        if (ctx) {
+            active = ImmGetCompositionStringW(ctx, GCS_COMPSTR, nullptr, 0) > 0;
+            ImmReleaseContext(focus, ctx);
         }
     }
-    const bool was_active = g_last_comp_active.exchange(active, std::memory_order_acq_rel);
+
+    HWND owner_hwnd = focus ? GetAncestor(focus, GA_ROOT) : nullptr;
+    if (!owner_hwnd) {
+        owner_hwnd = GetForegroundWindow();
+    }
+
+    CompositionOwner prev_owner{};
+    {
+        std::lock_guard<std::mutex> lock(g_comp_owner_mutex);
+        prev_owner = g_comp_owner;
+        if (active) {
+            g_comp_owner.active = true;
+            g_comp_owner.pid = GetCurrentProcessId();
+            if (owner_hwnd) {
+                g_comp_owner.hwnd = owner_hwnd;
+            }
+        } else {
+            g_comp_owner.active = false;
+            g_comp_owner.pid = 0;
+            g_comp_owner.hwnd = nullptr;
+        }
+    }
+
     if (!active) {
         InvalidateAllSessions();
     }
     ipc::ControlView control;
     if (control) {
         control.SetCompositionActive(active);
-        // Only emit an external reset on a confirmed active -> inactive transition
-        // for the current foreground process (mouse selection, click-away cancel,
-        // or same-HWND TSF document switch).
-        if (was_active && !active) {
-            const DWORD self_pid = GetCurrentProcessId();
-            if (static_cast<DWORD>(control.foreground_pid()) == self_pid) {
-                const HWND fg = GetForegroundWindow();
-                control.RequestExternalReset(
-                    self_pid, static_cast<LONG64>(reinterpret_cast<std::uintptr_t>(fg)));
-            }
+        // Emit an external reset using the SAVED composition owner (pid, root HWND)
+        // captured while the composition was active, never the post-switch foreground.
+        if (prev_owner.active && !active && prev_owner.pid != 0) {
+            control.RequestExternalReset(
+                prev_owner.pid,
+                static_cast<LONG64>(reinterpret_cast<std::uintptr_t>(prev_owner.hwnd)));
         }
     }
 }

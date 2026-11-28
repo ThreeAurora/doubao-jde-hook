@@ -156,15 +156,20 @@ void KeyboardProcessor::ConsumePendingExternalReset() {
     ev.seq = reset_seq;
     ev.pid = control_->ExternalResetPid();
     ev.window_id = static_cast<std::uint64_t>(control_->ExternalResetHwnd());
-    if (raw_buffer_.ConsumeExternalReset(ev)) {
+    const core::ResetOutcome outcome = raw_buffer_.ConsumeExternalReset(ev);
+    if (outcome == core::ResetOutcome::ClearedActive) {
         selection_pending_ = false;
         alias_down_active_ = false;
         alias_down_physical_ = 0;
         alias_down_mapped_ = 0;
         PublishRaw(true);
         if (logger_) {
-            logger_->Log("keyboard", "consumed external reset seq=%ld pid=%u", ev.seq, ev.pid);
+            logger_->Log("keyboard", "cleared active via external reset seq=%ld pid=%u", ev.seq,
+                         ev.pid);
         }
+    } else if (logger_ && outcome != core::ResetOutcome::IgnoredDuplicate) {
+        logger_->Log("keyboard", "handled non-active external reset outcome=%d seq=%ld pid=%u",
+                     static_cast<int>(outcome), ev.seq, ev.pid);
     }
 }
 
