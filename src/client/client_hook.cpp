@@ -17,12 +17,15 @@
 #include <msctf.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 namespace doubao_table::client {
@@ -37,13 +40,14 @@ using KeyEventFn = int(__cdecl*)(const char*, int, unsigned long long, const cha
 
 HMODULE g_self_module = nullptr;
 HMODULE g_hooked_core = nullptr;
-KeyDownFn g_orig_key_down = nullptr;
-KeyUpFn g_orig_key_up = nullptr;
-GetCompFn g_orig_get_comp = nullptr;
-KeyEventFn g_orig_key_event = nullptr;
+std::uint64_t g_hooked_core_identity = 0;
+std::atomic<KeyDownFn> g_orig_key_down{nullptr};
+std::atomic<KeyUpFn> g_orig_key_up{nullptr};
+std::atomic<GetCompFn> g_orig_get_comp{nullptr};
+std::atomic<KeyEventFn> g_orig_key_event{nullptr};
 
 std::mutex g_install_mutex;
-std::atomic<bool> g_client_installed{false};
+bool g_client_installed = false;
 
 // Per-pipe calibrated bridge sessions; g_bridge_mutex serializes the entire
 // read-calibrate-replay-update sequence for thread safety.
@@ -101,12 +105,13 @@ void ResetPipeSession(const char* pipe) {
 }
 
 std::string ReadRealComposition(const char* pipe) {
-    if (!g_orig_get_comp) {
+    const auto get_comp = g_orig_get_comp.load();
+    if (!get_comp) {
         return {};
     }
     char buf[4096]{};
     int cursor = 0;
-    const int length = g_orig_get_comp(pipe, buf, static_cast<int>(sizeof(buf)), &cursor);
+    const int length = get_comp(pipe, buf, static_cast<int>(sizeof(buf)), &cursor);
     if (length <= 0) {
         return {};
     }
@@ -187,7 +192,7 @@ void ClearTextBuffer(char* buf, int capacity, int* length) {
 }
 
 int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* cursor) {
-    const int real_len = g_orig_get_comp(pipe, output, capacity, cursor);
+    const int real_len = g_orig_get_comp.load()(pipe, output, capacity, cursor);
     if (real_len <= 0) {
         // Real composition is empty: never fabricate raw echo over an idle window.
         return real_len;
@@ -229,11 +234,11 @@ int __cdecl HookGetComp(const char* pipe, char* output, int capacity, int* curso
 
 int __cdecl HookKeyDown(const char* pipe, int key, unsigned long long timestamp,
                         const char* process) {
-    return g_orig_key_down(pipe, key, timestamp, process);
+    return g_orig_key_down.load()(pipe, key, timestamp, process);
 }
 
 int __cdecl HookKeyUp(const char* pipe, int key) {
-    return g_orig_key_up(pipe, key);
+    return g_orig_key_up.load()(pipe, key);
 }
 
 // Calibrated per-pipe bridge sync:
@@ -261,6 +266,7 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
     const core::BridgeSyncDecision decision = core::PlanBridgeSync(
         session, generation, actual_comp, target_letters, key == VK_BACK);
 
+    const auto key_event = g_orig_key_event.load();
     int result = 1;
     if (decision.cancel_existing) {
         char private_commit[0x400]{};
@@ -268,10 +274,9 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
         int private_commit_len = 0;
         int private_comp_len = 0;
         int private_cursor = 0;
-        result = g_orig_key_event(pipe, VK_ESCAPE, timestamp, process, arg5, arg6, arg7, arg8,
-                                  arg9, private_commit, sizeof(private_commit),
-                                  &private_commit_len, private_comp, sizeof(private_comp),
-                                  &private_comp_len, &private_cursor);
+        result = key_event(pipe, VK_ESCAPE, timestamp, process, arg5, arg6, arg7, arg8, arg9,
+                           private_commit, sizeof(private_commit), &private_commit_len,
+                           private_comp, sizeof(private_comp), &private_comp_len, &private_cursor);
     }
 
     if (decision.letters_to_send.empty()) {
@@ -288,9 +293,9 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
                 continue;
             }
             const int vk = static_cast<int>(ch - 'a' + 'A');
-            result = g_orig_key_event(pipe, vk, timestamp, process, arg5, arg6, arg7, arg8, arg9,
-                                      commit, commit_capacity, commit_length, comp, comp_capacity,
-                                      comp_length, cursor);
+            result = key_event(pipe, vk, timestamp, process, arg5, arg6, arg7, arg8, arg9,
+                               commit, commit_capacity, commit_length, comp, comp_capacity,
+                               comp_length, cursor);
         }
     }
 
@@ -346,37 +351,52 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                 const char* p;
                 ~SessionResetGuard() { ResetPipeSession(p); }
             } reset_guard{pipe};
-            return g_orig_key_event(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9,
-                                    commit, commit_capacity, commit_length, comp, comp_capacity,
-                                    comp_length, cursor);
+            return g_orig_key_event.load()(pipe, key, timestamp, process, arg5, arg6, arg7, arg8,
+                                           arg9, commit, commit_capacity, commit_length, comp,
+                                           comp_capacity, comp_length, cursor);
         }
     } else {
         InvalidateAllSessions();
     }
 
-    return g_orig_key_event(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, commit,
-                            commit_capacity, commit_length, comp, comp_capacity, comp_length,
-                            cursor);
+    return g_orig_key_event.load()(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9,
+                                   commit, commit_capacity, commit_length, comp, comp_capacity,
+                                   comp_length, cursor);
 }
 
 struct ImportHook {
     const char* name;
     void* replacement;
     void* original = nullptr;
-    void** slot = nullptr;
+    void* volatile* slot = nullptr;
 };
 
-ImportHook g_client_hooks[] = {
+std::array<ImportHook, 4> g_client_hooks{{
     {"RpcPipe_KeyDown", reinterpret_cast<void*>(&HookKeyDown)},
     {"RpcPipe_KeyUp", reinterpret_cast<void*>(&HookKeyUp)},
     {"RpcPipe_KeyEvent", reinterpret_cast<void*>(&HookKeyEvent)},
     {"RpcPipe_GetCompTextUtf8", reinterpret_cast<void*>(&HookGetComp)},
-};
+}};
 
-bool FindKeyImports(HMODULE core_mod, HMODULE rpc_mod) {
-    auto* base = reinterpret_cast<unsigned char*>(core_mod);
+const IMAGE_NT_HEADERS* CoreImageHeaders(HMODULE core_mod) {
+    const auto* base = reinterpret_cast<const unsigned char*>(core_mod);
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    return reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+}
+
+std::uint64_t CoreImageIdentity(HMODULE core_mod) {
+    const auto* nt = CoreImageHeaders(core_mod);
+    return (static_cast<std::uint64_t>(nt->FileHeader.TimeDateStamp) << 32) |
+           nt->OptionalHeader.SizeOfImage;
+}
+
+bool FindKeyImports(HMODULE core_mod, HMODULE rpc_mod, std::array<ImportHook, 4>& hooks) {
+    for (auto& hook : hooks) {
+        hook.slot = nullptr;
+        hook.original = nullptr;
+    }
+    auto* base = reinterpret_cast<unsigned char*>(core_mod);
+    const auto* nt = CoreImageHeaders(core_mod);
     const DWORD rva =
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
     if (!rva) {
@@ -396,14 +416,14 @@ bool FindKeyImports(HMODULE core_mod, HMODULE rpc_mod) {
             }
             const auto* entry =
                 reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
-            for (auto& hook : g_client_hooks) {
+            for (auto& hook : hooks) {
                 if (std::strcmp(entry->Name, hook.name) == 0) {
-                    hook.slot = reinterpret_cast<void**>(&slots->u1.Function);
+                    hook.slot = reinterpret_cast<void* volatile*>(&slots->u1.Function);
                     hook.original = reinterpret_cast<void*>(GetProcAddress(rpc_mod, hook.name));
                 }
             }
         }
-        for (const auto& hook : g_client_hooks) {
+        for (const auto& hook : hooks) {
             if (!hook.slot || !hook.original) {
                 return false;
             }
@@ -415,16 +435,15 @@ bool FindKeyImports(HMODULE core_mod, HMODULE rpc_mod) {
 
 bool ReplaceImport(const ImportHook& hook, void* expected, void* replacement) {
     DWORD protection = 0;
-    if (!VirtualProtect(hook.slot, sizeof(void*), PAGE_READWRITE, &protection)) {
+    auto* slot_address = const_cast<void**>(hook.slot);
+    if (*hook.slot != expected ||
+        !VirtualProtect(slot_address, sizeof(void*), PAGE_READWRITE, &protection)) {
         return false;
     }
     void* current = InterlockedCompareExchangePointer(hook.slot, replacement, expected);
-    if (current != expected) {
-        InterlockedExchangePointer(hook.slot, replacement);
-    }
     DWORD unused = 0;
-    VirtualProtect(hook.slot, sizeof(void*), protection, &unused);
-    return true;
+    VirtualProtect(slot_address, sizeof(void*), protection, &unused);
+    return current == expected;
 }
 
 }  // namespace
@@ -492,50 +511,68 @@ void PublishCompositionState() {
 }
 
 void EnsureClientHook() {
-    if (g_client_installed.load(std::memory_order_acquire)) {
+    HMODULE core_mod = nullptr;
+    GetModuleHandleExW(0, L"tsf-oime-core.dll", &core_mod);
+    const std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> core_ref(
+        core_mod, &FreeLibrary);
+    std::unique_lock<std::mutex> lock(g_install_mutex);
+    if (g_client_installed && core_mod && core_mod == g_hooked_core &&
+        CoreImageIdentity(core_mod) == g_hooked_core_identity &&
+        std::all_of(g_client_hooks.begin(), g_client_hooks.end(), [](const ImportHook& hook) {
+            return *hook.slot == hook.replacement;
+        })) {
         return;
     }
-    HMODULE core_mod = GetModuleHandleW(L"tsf-oime-core.dll");
+    g_client_installed = false;
+    if (!core_mod) {
+        return;
+    }
+    auto hooks = g_client_hooks;
+    // DLL detach runs under the loader lock. Resolve exports outside our install lock.
+    lock.unlock();
     HMODULE rpc_mod = GetModuleHandleW(L"doubaoime-rpc-new.dll");
-    if (!core_mod || !rpc_mod) {
+    if (!rpc_mod || !FindKeyImports(core_mod, rpc_mod, hooks)) {
         return;
     }
-    std::lock_guard<std::mutex> lock(g_install_mutex);
-    if (g_client_installed.load(std::memory_order_relaxed) || !FindKeyImports(core_mod, rpc_mod)) {
-        return;
-    }
+    lock.lock();
+    g_client_installed = false;
+    g_client_hooks = hooks;
+    g_hooked_core = core_mod;
+    g_hooked_core_identity = CoreImageIdentity(core_mod);
     g_orig_key_down = reinterpret_cast<KeyDownFn>(g_client_hooks[0].original);
     g_orig_key_up = reinterpret_cast<KeyUpFn>(g_client_hooks[1].original);
     g_orig_key_event = reinterpret_cast<KeyEventFn>(g_client_hooks[2].original);
     g_orig_get_comp = reinterpret_cast<GetCompFn>(g_client_hooks[3].original);
 
-    std::size_t patched = 0;
-    for (const auto& hook : g_client_hooks) {
-        if (!ReplaceImport(hook, hook.original, hook.replacement)) {
-            while (patched != 0) {
-                const auto& prev = g_client_hooks[--patched];
-                ReplaceImport(prev, prev.replacement, prev.original);
+    std::array<bool, 4> changed{};
+    for (std::size_t i = 0; i < g_client_hooks.size(); ++i) {
+        const auto& hook = g_client_hooks[i];
+        changed[i] = ReplaceImport(hook, hook.original, hook.replacement);
+        if (!changed[i] && *hook.slot != hook.replacement) {
+            while (i != 0) {
+                const auto& prev = g_client_hooks[--i];
+                if (changed[i]) {
+                    ReplaceImport(prev, prev.replacement, prev.original);
+                }
             }
             return;
         }
-        ++patched;
     }
-    g_hooked_core = core_mod;
-    g_client_installed.store(true, std::memory_order_release);
+    g_client_installed = true;
 }
 
 void UninstallClientHook() {
     InvalidateAllSessions();
-    if (!g_client_installed.load(std::memory_order_acquire)) {
-        return;
-    }
-    if (GetModuleHandleW(L"tsf-oime-core.dll") != g_hooked_core) {
+    HMODULE core_mod = GetModuleHandleW(L"tsf-oime-core.dll");
+    std::lock_guard<std::mutex> lock(g_install_mutex);
+    g_client_installed = false;
+    if (!core_mod || core_mod != g_hooked_core ||
+        CoreImageIdentity(core_mod) != g_hooked_core_identity) {
         return;
     }
     for (const auto& hook : g_client_hooks) {
         ReplaceImport(hook, hook.replacement, hook.original);
     }
-    g_client_installed.store(false, std::memory_order_release);
 }
 
 }  // namespace doubao_table::client

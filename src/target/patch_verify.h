@@ -38,6 +38,7 @@ inline ExactDoubaoVersion MatchExactDoubaoPe(std::uint16_t machine,
     return ExactDoubaoVersion::Unsupported;
 }
 
+inline constexpr std::array<unsigned char, 4> kDetourRelayPrologue{0x55, 0x48, 0x89, 0xe5};
 inline constexpr std::array<unsigned char, 4> kPagingCallPrefix{0x48, 0x8b, 0xce, 0xe8};
 inline constexpr std::array<unsigned char, 9> kPagingRelayPrologue{
     0x48, 0x8b, 0xd7,                    // mov rdx, rdi
@@ -55,6 +56,29 @@ struct ResolvedProfileSnapshot {
     std::size_t hook_site_rva = 0;
     std::size_t candidate_count_rva = 0;
 };
+
+inline bool ValidateDetourPatch(const unsigned char* patch, std::size_t size,
+                                std::uintptr_t site_address, std::uintptr_t& decoded_target_out) {
+    decoded_target_out = 0;
+    if (size != 5 || patch[0] != 0xe9) {
+        return false;
+    }
+    std::int32_t displacement = 0;
+    std::memcpy(&displacement, patch + 1, sizeof(displacement));
+    const auto next_ip = site_address + size;
+    const auto target = next_ip + static_cast<std::uintptr_t>(displacement);
+    if (next_ip < site_address || target < 0x10000 ||
+        (displacement < 0 ? target > next_ip : target < next_ip)) {
+        return false;
+    }
+    decoded_target_out = target;
+    return true;
+}
+
+inline bool MatchesDetourRelayPrologue(const unsigned char* relay, std::size_t size) {
+    return size >= kDetourRelayPrologue.size() &&
+           std::memcmp(relay, kDetourRelayPrologue.data(), kDetourRelayPrologue.size()) == 0;
+}
 
 // Pure validator for v1.0.0.23 8-byte `mov rcx, rsi; call rel32` call block.
 // Returns true ONLY when the prefix matches AND the decoded call target differs

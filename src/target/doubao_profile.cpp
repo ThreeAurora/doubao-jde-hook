@@ -354,12 +354,18 @@ bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
     bool patched = false;
 
     if (strategy == HookStrategy::CandidateBuilderDetour) {
-        unsigned char first = 0;
+        unsigned char patch[5]{};
         SIZE_T read = 0;
-        if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), &first,
-                              sizeof(first), &read) &&
-            read == sizeof(first)) {
-            patched = (first == 0xe9);
+        std::uintptr_t relay_target = 0;
+        if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), patch,
+                              sizeof(patch), &read) &&
+            read == sizeof(patch) &&
+            ValidateDetourPatch(patch, sizeof(patch), site_addr, relay_target)) {
+            unsigned char relay_bytes[kDetourRelayPrologue.size()]{};
+            SIZE_T relay_read = 0;
+            patched = ReadProcessMemory(process, reinterpret_cast<const void*>(relay_target),
+                                        relay_bytes, sizeof(relay_bytes), &relay_read) &&
+                      MatchesDetourRelayPrologue(relay_bytes, relay_read);
         }
     } else if (strategy == HookStrategy::PagingCountCallPatch) {
         unsigned char block[8]{};

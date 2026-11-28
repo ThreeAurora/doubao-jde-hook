@@ -34,6 +34,20 @@ bool IsProcessRunning(DWORD pid) {
     return ok != FALSE && exit_code == STILL_ACTIVE;
 }
 
+bool GetActiveThreadCreationTime(DWORD tid, FILETIME& creation_time, DWORD expected_pid = 0) {
+    HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
+    if (!thread) {
+        return false;
+    }
+    DWORD exit_code = 0;
+    FILETIME exit_time{}, kernel_time{}, user_time{};
+    const bool active = GetExitCodeThread(thread, &exit_code) && exit_code == STILL_ACTIVE &&
+                        GetThreadTimes(thread, &creation_time, &exit_time, &kernel_time, &user_time) &&
+                        (!expected_pid || GetProcessIdOfThread(thread) == expected_pid);
+    CloseHandle(thread);
+    return active;
+}
+
 HMODULE FindModuleBase(DWORD pid, const wchar_t* module_name) {
     HANDLE modules = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -94,13 +108,9 @@ ServiceManager::ServiceManager(const std::wstring& app_dir, const std::wstring& 
 
 ServiceManager::~ServiceManager() {
     StopBackgroundThreads();
-    for (HHOOK hook : client_hooks_) {
-        if (hook) {
-            UnhookWindowsHookEx(hook);
-        }
+    for (const auto& entry : client_hooks_) {
+        UnhookWindowsHookEx(entry.hook);
     }
-    client_hooks_.clear();
-    client_hook_threads_.clear();
 }
 
 void ServiceManager::TerminateStaleLoaders(common::FileLogger* logger) {
@@ -527,10 +537,21 @@ void ServiceManager::EnsureClientHookForForeground() {
     if (!thread || pid == GetCurrentProcessId() || pid == FindImeServicePid()) {
         return;
     }
-    for (const DWORD existing : client_hook_threads_) {
-        if (existing == thread) {
-            return;
+    bool already_hooked = false;
+    for (auto it = client_hooks_.begin(); it != client_hooks_.end();) {
+        FILETIME creation_time{};
+        if (!GetActiveThreadCreationTime(it->tid, creation_time) ||
+            CompareFileTime(&creation_time, &it->creation_time) != 0) {
+            UnhookWindowsHookEx(it->hook);
+            it = client_hooks_.erase(it);
+        } else {
+            already_hooked = already_hooked || it->tid == thread;
+            ++it;
         }
+    }
+    FILETIME creation_time{};
+    if (already_hooked || !GetActiveThreadCreationTime(thread, creation_time, pid)) {
+        return;
     }
     const auto proc =
         reinterpret_cast<HOOKPROC>(GetProcAddress(local_module_, "DoubaoTableHookProc"));
@@ -539,8 +560,7 @@ void ServiceManager::EnsureClientHookForForeground() {
     }
     HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, proc, local_module_, thread);
     if (hook) {
-        client_hooks_.push_back(hook);
-        client_hook_threads_.push_back(thread);
+        client_hooks_.push_back({thread, creation_time, hook});
         if (logger_) {
             logger_->Log("injector", "client hook installed pid=%lu tid=%lu", pid, thread);
         }

@@ -2,6 +2,8 @@
 
 #ifdef _WIN64
 
+#include "target/patch_verify.h"
+
 #include <algorithm>
 #include <climits>
 #include <cstdint>
@@ -12,7 +14,12 @@
 namespace doubao_table::target {
 namespace {
 
-constexpr std::array<unsigned char, 4> kPageBlockPrefix{0x48, 0x8b, 0xce, 0xe8};
+template <std::size_t Size>
+bool HasOriginalBytes(const unsigned char* site, const std::array<unsigned char, Size>& original) {
+    std::array<unsigned char, Size> actual;
+    return ReadProcessMemory(GetCurrentProcess(), site, actual.data(), actual.size(), nullptr) &&
+           actual == original;
+}
 
 void AppendAbsoluteJump(std::vector<unsigned char>& code, std::uintptr_t target) {
     code.insert(code.end(), {0xff, 0x25, 0x00, 0x00, 0x00, 0x00});
@@ -65,8 +72,8 @@ void* AllocateRelayNear(const unsigned char* near_address, DWORD& error) {
 
 DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
                      const std::array<unsigned char, 5>& original_bytes,
-                     DetourCallback callback) {
-    if (std::memcmp(site, original_bytes.data(), original_bytes.size()) != 0) {
+                     DetourCallback callback, const unsigned char*& installed_relay) {
+    if (!HasOriginalBytes(site, original_bytes)) {
         return ERROR_INVALID_DATA;
     }
 
@@ -84,10 +91,8 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
     };
 
     // Save frame pointer, volatile GPRs, and RFLAGS.
-    bytes({0x55, 0x48, 0x89, 0xe5});  // push rbp; mov rbp, rsp
-    for (unsigned char reg : {0x50, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x53}) {
-        byte(reg);
-    }
+    code.insert(code.end(), kDetourRelayPrologue.begin(), kDetourRelayPrologue.end());
+    bytes({0x50, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x49, 0x52, 0x41, 0x53});
     byte(0x9c);  // pushfq
 
     // Align stack to 16 bytes, allocate 0x20 shadow space + 6 * 16 bytes for XMM0..XMM5.
@@ -122,11 +127,9 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
         code.insert(code.end(), load_xmm[i], load_xmm[i] + 5);
         byte(static_cast<unsigned char>(0x20 + i * 16));
     }
-    bytes({0x48, 0x8d, 0x65, 0xb8});  // lea rsp, [rbp - 0x48]
+    bytes({0x48, 0x8d, 0x65, 0xb0});  // lea rsp, [rbp - 0x50]
     byte(0x9d);                       // popfq
-    for (unsigned char reg : {0x41, 0x5b, 0x41, 0x59, 0x41, 0x58, 0x5f, 0x5e, 0x5a, 0x59, 0x58}) {
-        byte(reg);
-    }
+    bytes({0x41, 0x5b, 0x49, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5f, 0x5e, 0x5a, 0x59, 0x58});
     byte(0x5d);  // pop rbp
 
     // Replay overwritten instructions with proper branch relocation!
@@ -169,6 +172,8 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
     error = ERROR_SUCCESS;
     if (!PinHookModule(pin_module)) {
         error = GetLastError();
+    } else if (std::memcmp(site, original_bytes.data(), original_bytes.size()) != 0) {
+        error = ERROR_INVALID_DATA;
     } else {
         const auto displacement = static_cast<std::int32_t>(
             reinterpret_cast<std::intptr_t>(relay) - reinterpret_cast<std::intptr_t>(site) - 5);
@@ -185,16 +190,25 @@ DWORD InstallDetour5(HMODULE pin_module, unsigned char* site,
         return error;
     }
     FlushInstructionCache(GetCurrentProcess(), site, original_bytes.size());
+    installed_relay = static_cast<const unsigned char*>(relay);
     return ERROR_SUCCESS;
 }
 
 DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
-                             std::size_t call_offset, CountCallback callback) {
-    if (std::memcmp(block, kPageBlockPrefix.data(), kPageBlockPrefix.size()) != 0) {
+                             std::size_t call_offset, const unsigned char* original_target,
+                             CountCallback callback, const unsigned char*& installed_relay) {
+    if (call_offset != 3) {
+        return ERROR_INVALID_DATA;
+    }
+    const auto* return_address = block + call_offset + 5;
+    std::array<unsigned char, 8> original{};
+    std::copy(kPagingCallPrefix.begin(), kPagingCallPrefix.end(), original.begin());
+    const auto original_disp = static_cast<std::int32_t>(original_target - return_address);
+    std::memcpy(original.data() + call_offset + 1, &original_disp, sizeof(original_disp));
+    if (!HasOriginalBytes(block, original)) {
         return ERROR_INVALID_DATA;
     }
 
-    const auto* return_address = block + call_offset + 5;
     DWORD error = ERROR_SUCCESS;
     void* page = AllocateRelayNear(return_address, error);
     if (!page) {
@@ -219,8 +233,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
     }
     FlushInstructionCache(GetCurrentProcess(), page, sizeof(relay));
 
-    std::array<unsigned char, 8> replacement{};
-    std::memcpy(replacement.data(), block, replacement.size());
+    auto replacement = original;
     const auto displacement = static_cast<std::int32_t>(
         reinterpret_cast<std::intptr_t>(page) - reinterpret_cast<std::intptr_t>(return_address));
     std::memcpy(replacement.data() + call_offset + 1, &displacement, sizeof(displacement));
@@ -238,7 +251,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
     } else {
         LONG64 expected = 0;
         LONG64 desired = 0;
-        std::memcpy(&expected, block, sizeof(expected));
+        std::memcpy(&expected, original.data(), sizeof(expected));
         std::memcpy(&desired, replacement.data(), sizeof(desired));
         if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(block), desired,
                                          expected) != expected) {
@@ -252,6 +265,7 @@ DWORD InstallPagingCallPatch(HMODULE pin_module, unsigned char* block,
         return error;
     }
     FlushInstructionCache(GetCurrentProcess(), block, replacement.size());
+    installed_relay = static_cast<const unsigned char*>(page);
     return ERROR_SUCCESS;
 }
 

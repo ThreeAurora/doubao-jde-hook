@@ -62,8 +62,12 @@ private:
     target::DoubaoProfile active_profile_{};
     bool profile_detected_ = false;
 
-    std::vector<HHOOK> client_hooks_;
-    std::vector<DWORD> client_hook_threads_;
+    struct ClientThreadHook {
+        DWORD tid;
+        FILETIME creation_time;
+        HHOOK hook;
+    };
+    std::vector<ClientThreadHook> client_hooks_;
 
     std::atomic<bool> stop_watch_{false};
     HANDLE watch_thread_ = nullptr;

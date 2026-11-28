@@ -16,10 +16,10 @@
 #include "core/unified_index.h"
 #include "ipc/control_block.h"
 #include "target/doubao_profile.h"
+#include "target/patch_verify.h"
 #include "target/trampoline.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -32,8 +32,9 @@ namespace {
 
 target::DoubaoProfile g_profile{};
 target::NativeFunctions g_native{};
-std::atomic<DWORD> g_install_result{ERROR_IO_PENDING};
 std::mutex g_install_mutex;
+const unsigned char* g_installed_site = nullptr;
+const unsigned char* g_installed_relay = nullptr;
 
 std::mutex g_dict_mutex;
 core::Scheme g_scheme = core::DefaultJdeScheme();
@@ -298,7 +299,7 @@ std::size_t OnPagingCountCall(void* result, const unsigned char* engine) {
     return g_native.candidate_count(result);
 }
 
-DWORD InitializeServiceHook(HMODULE hook_module) {
+DWORD PrepareServiceHook(HMODULE hook_module, const unsigned char* image) {
     const std::wstring dir = common::ModuleDirectoryOf(hook_module);
     if (dir.empty()) {
         return ERROR_BAD_PATHNAME;
@@ -319,8 +320,8 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
         g_table.Load(g_table_path);
     }
 
-    auto* image = reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
-    if (!target::DetectProfileFromImage(image, g_profile)) {
+    target::DoubaoProfile profile;
+    if (!target::DetectProfileFromImage(image, profile)) {
         g_logger.Log("service", "unsupported ImeService PE image");
         ipc::ControlView view;
         if (view) {
@@ -331,9 +332,9 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
         }
         return ERROR_NOT_SUPPORTED;
     }
-    if (!target::ResolveAndVerifyLayout(image, g_profile)) {
+    if (!target::ResolveAndVerifyLayout(image, profile)) {
         g_logger.Log("service", "interface contract verification failed for %s",
-                     g_profile.version_name);
+                     profile.version_name);
         ipc::ControlView view;
         if (view) {
             target::ResolvedProfileSnapshot failed{};
@@ -343,16 +344,61 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
         }
         return ERROR_NOT_SUPPORTED;
     }
-    g_native = target::BindNativeFunctions(image, g_profile);
+    // A callback already in an older relay may still read these during reinstallation.
+    g_native = target::BindNativeFunctions(image, profile);
+    g_profile = profile;
+    return ERROR_SUCCESS;
+}
 
+bool IsInstalledHookIntact() {
+    if (!g_installed_relay) {
+        return false;
+    }
+    const auto site = reinterpret_cast<std::uintptr_t>(g_installed_site);
+    const auto relay = reinterpret_cast<std::uintptr_t>(g_installed_relay);
+    HANDLE process = GetCurrentProcess();
+    std::uintptr_t target_address = 0;
+    if (g_profile.strategy == target::HookStrategy::CandidateBuilderDetour) {
+        unsigned char patch[5];
+        unsigned char prologue[target::kDetourRelayPrologue.size()];
+        return ReadProcessMemory(process, g_installed_site, patch, sizeof(patch), nullptr) &&
+               target::ValidateDetourPatch(patch, sizeof(patch), site, target_address) &&
+               target_address == relay &&
+               ReadProcessMemory(process, g_installed_relay, prologue, sizeof(prologue), nullptr) &&
+               target::MatchesDetourRelayPrologue(prologue, sizeof(prologue));
+    }
+    const auto original_target = reinterpret_cast<std::uintptr_t>(g_native.candidate_count);
+    unsigned char patch[8];
+    unsigned char prologue[target::kPagingRelayPrologue.size()];
+    return ReadProcessMemory(process, g_installed_site, patch, sizeof(patch), nullptr) &&
+           target::ValidatePagingCallBlockPatch(patch, site, g_profile.count_call_offset,
+                                                original_target, target_address) &&
+           target_address == relay &&
+           ReadProcessMemory(process, g_installed_relay, prologue, sizeof(prologue), nullptr) &&
+           target::MatchesPagingRelayPrologue(prologue);
+}
+
+DWORD InitializeServiceHook(HMODULE hook_module) {
+    auto* image = reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
+    if (!g_profile.verified) {
+        const DWORD status = PrepareServiceHook(hook_module, image);
+        if (status != ERROR_SUCCESS) {
+            return status;
+        }
+    }
+
+    auto* site = image + g_profile.hook_site_rva;
     DWORD status = ERROR_NOT_SUPPORTED;
     if (g_profile.strategy == target::HookStrategy::CandidateBuilderDetour) {
-        status = target::InstallDetour5(hook_module, image + g_profile.hook_site_rva,
-                                        g_profile.detour_expected_bytes,
-                                        &OnCandidateBuilderDetour);
+        status = target::InstallDetour5(hook_module, site, g_profile.detour_expected_bytes,
+                                        &OnCandidateBuilderDetour, g_installed_relay);
     } else if (g_profile.strategy == target::HookStrategy::PagingCountCallPatch) {
-        status = target::InstallPagingCallPatch(hook_module, image + g_profile.page_block_rva,
-                                                g_profile.count_call_offset, &OnPagingCountCall);
+        status = target::InstallPagingCallPatch(hook_module, site, g_profile.count_call_offset,
+                                                image + g_profile.candidate_count_rva,
+                                                &OnPagingCountCall, g_installed_relay);
+    }
+    if (status == ERROR_SUCCESS) {
+        g_installed_site = site;
     }
 
     g_logger.Log("service", "install %s strategy=%d status=%lu", g_profile.version_name,
@@ -361,7 +407,8 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
         ipc::ControlView view;
         if (view) {
             target::ResolvedProfileSnapshot snap;
-            snap.verified = (status == ERROR_SUCCESS && g_profile.verified);
+            // Preserve the verified layout for Loader even if a repair fails.
+            snap.verified = g_installed_relay != nullptr;
             snap.pid = GetCurrentProcessId();
             snap.strategy = static_cast<std::int32_t>(g_profile.strategy);
             snap.native_selection = g_profile.native_selection;
@@ -401,19 +448,11 @@ DWORD EnsureServiceHook(HMODULE hook_module) {
     if (!IsImeServiceProcess()) {
         return publish(ERROR_NOT_SUPPORTED);
     }
-    DWORD result = g_install_result.load(std::memory_order_acquire);
-    if (result == ERROR_SUCCESS) {
-        return publish(result);
-    }
     std::lock_guard<std::mutex> lock(g_install_mutex);
-    result = g_install_result.load(std::memory_order_relaxed);
-    if (result == ERROR_SUCCESS) {
-        return publish(result);
+    if (IsInstalledHookIntact()) {
+        return publish(ERROR_SUCCESS);
     }
-    result = InitializeServiceHook(hook_module);
-    g_install_result.store(result == ERROR_SUCCESS ? ERROR_SUCCESS : ERROR_IO_PENDING,
-                           std::memory_order_release);
-    return publish(result);
+    return publish(InitializeServiceHook(hook_module));
 }
 
 }  // namespace doubao_table::service

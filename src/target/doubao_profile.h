@@ -100,7 +100,7 @@ NativeFunctions BindNativeFunctions(const unsigned char* image, const DoubaoProf
 // Read UTF-8 text from a native Doubao candidate object pointer.
 std::string CandidateTextUtf8(void* candidate);
 
-// Check if a remote ImeService process has the expected hook byte patched at hook_site_rva.
+// Check the remote ImeService patch and its relay prologue.
 bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& profile);
 bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
                              const struct ResolvedProfileSnapshot& contract);
