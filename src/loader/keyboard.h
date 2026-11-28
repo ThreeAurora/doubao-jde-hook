@@ -19,7 +19,9 @@
 namespace doubao_table::loader {
 
 // Async window messages posted from WH_KEYBOARD_LL to the tray message loop so
-// SendInput/Sleep calls never block inside the low-level keyboard hook.
+// multi-step SendInput/Sleep sequences (direct commit, literal flush, tab page,
+// legacy selection) run off the LL hook. Note: single-key alias remapping in
+// Doubao Shuangpin mode intentionally stays synchronous to preserve key order.
 inline constexpr UINT kMsgTrayCallback = WM_APP + 1;
 inline constexpr UINT kMsgSelectionKey = WM_APP + 2;
 inline constexpr UINT kMsgPageKey = WM_APP + 3;

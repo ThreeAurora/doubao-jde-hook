@@ -479,11 +479,11 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
             state.keys[0] = '\0';
         }
 
-        // Wait briefly (capped at 60ms) for 4-code native candidate cache before 5th aux key.
+        // Bounded short poll (max 25ms) for 4-code native candidate cache before 5th aux key.
         if (scheme_.aux_enabled && state.length == scheme_.aux_base_len && control_) {
             const std::string base_code(state.keys, state.length);
             const std::string cache_code = aliases_.MapFullCode(base_code);
-            for (int attempt = 0; attempt < 12; ++attempt) {
+            for (int attempt = 0; attempt < 5; ++attempt) {
                 if (control_->CacheReadySeq() >= state.sequence &&
                     control_->CacheCode() == cache_code) {
                     break;
