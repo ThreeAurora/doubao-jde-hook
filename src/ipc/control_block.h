@@ -197,7 +197,7 @@ public:
         if (view &&
             InterlockedCompareExchange(&view->protocol_version, 0, 0) == kProtocolVersion) {
             state_ = view;
-            reset_mutex_ = OpenMutexW(SYNCHRONIZE, FALSE, kResetQueueMutex);
+            reset_mutex_ = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, kResetQueueMutex);
         } else if (view) {
             UnmapViewOfFile(view);
         }
