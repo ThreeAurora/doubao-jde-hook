@@ -274,7 +274,33 @@ void ServiceManager::RefreshActiveProfile(DWORD pid) {
     }
 }
 
+bool ServiceManager::ResolveHealthCheckContract(
+    DWORD pid, target::ResolvedProfileSnapshot& out) const {
+    target::ResolvedProfileSnapshot service_snap{};
+    if (control_) {
+        control_->ReadResolvedProfile(service_snap);
+    }
+    target::ResolvedProfileSnapshot file_snap{};
+    if (profile_detected_) {
+        file_snap.verified = active_profile_.exact_known_version;
+        file_snap.pid = pid;
+        file_snap.strategy = static_cast<std::int32_t>(active_profile_.strategy);
+        file_snap.native_selection = active_profile_.native_selection;
+        file_snap.count_call_offset = active_profile_.count_call_offset;
+        file_snap.hook_site_rva = active_profile_.hook_site_rva;
+        file_snap.candidate_count_rva = active_profile_.candidate_count_rva;
+    }
+    return target::SelectHealthCheckContract(
+        pid, service_snap, profile_detected_ && active_profile_.exact_known_version, file_snap, out);
+}
+
 bool ServiceManager::NativeSelectionSupported() {
+    if (control_) {
+        target::ResolvedProfileSnapshot service_snap{};
+        if (control_->ReadResolvedProfile(service_snap) && service_snap.verified) {
+            return service_snap.native_selection;
+        }
+    }
     if (!profile_detected_) {
         const DWORD pid = FindImeServicePid();
         if (pid) {
@@ -413,6 +439,10 @@ void ServiceManager::EnsureServiceInjected() {
     DWORD pid = FindImeServicePid();
     if (!pid) {
         injected_pid_ = 0;
+        unsupported_pid_ = 0;
+        return;
+    }
+    if (pid == unsupported_pid_) {
         return;
     }
 
@@ -421,8 +451,9 @@ void ServiceManager::EnsureServiceInjected() {
     if (pid == injected_pid_) {
         HMODULE mod = FindModuleBase(pid, L"DoubaoTableHook.dll");
         HMODULE exe = FindModuleBase(pid, L"ImeService.exe");
-        if (mod && exe &&
-            (!profile_detected_ || target::IsRemoteHookSitePatched(pid, exe, active_profile_))) {
+        target::ResolvedProfileSnapshot contract{};
+        if (mod && exe && ResolveHealthCheckContract(pid, contract) &&
+            target::IsRemoteContractPatched(pid, exe, contract)) {
             return;
         }
         injected_pid_ = 0;
@@ -447,10 +478,18 @@ void ServiceManager::EnsureServiceInjected() {
 
     HMODULE mod = FindModuleBase(pid, L"DoubaoTableHook.dll");
     HMODULE exe = FindModuleBase(pid, L"ImeService.exe");
-    const bool ok = mod && exe &&
-                    (!profile_detected_ ||
-                     target::IsRemoteHookSitePatched(pid, exe, active_profile_));
+    target::ResolvedProfileSnapshot contract{};
+    const bool ok = mod && exe && ResolveHealthCheckContract(pid, contract) &&
+                    target::IsRemoteContractPatched(pid, exe, contract);
     injected_pid_ = ok ? pid : 0;
+
+    if (!ok && control_ && control_->ServiceHookResult() == ERROR_NOT_SUPPORTED) {
+        target::ResolvedProfileSnapshot snap{};
+        if (control_->ReadResolvedProfile(snap) && snap.pid == pid && !snap.verified) {
+            // Binary interface contract explicitly rejected by Service: stop retrying this PID.
+            unsupported_pid_ = pid;
+        }
+    }
 
     const ULONGLONG cost = GetTickCount64() - start;
     if (cost > 1500 || (!ok && (InterlockedIncrement(&inject_failures_) % 8) == 0)) {
@@ -524,9 +563,10 @@ void ServiceManager::CheckInsertAlive() {
 
     const DWORD pid = FindImeServicePid();
     HMODULE exe = pid ? FindModuleBase(pid, L"ImeService.exe") : nullptr;
+    target::ResolvedProfileSnapshot contract{};
     const int patched =
-        (pid && exe && profile_detected_ &&
-         target::IsRemoteHookSitePatched(pid, exe, active_profile_))
+        (pid && exe && ResolveHealthCheckContract(pid, contract) &&
+         target::IsRemoteContractPatched(pid, exe, contract))
             ? 1
             : 0;
     const LONG calls = control_->ServiceCalls();

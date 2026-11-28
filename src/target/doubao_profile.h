@@ -21,6 +21,7 @@ enum class HookStrategy {
 struct DoubaoProfile {
     const char* version_name = "unknown";
     HookStrategy strategy = HookStrategy::Unknown;
+    bool exact_known_version = false;
 
     DWORD timestamp = 0;
     DWORD image_size = 0;
@@ -101,6 +102,8 @@ std::string CandidateTextUtf8(void* candidate);
 
 // Check if a remote ImeService process has the expected hook byte patched at hook_site_rva.
 bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& profile);
+bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
+                             const struct ResolvedProfileSnapshot& contract);
 
 }  // namespace doubao_table::target
 #endif

@@ -38,6 +38,7 @@ DoubaoProfile ProfileV11112() {
     DoubaoProfile p;
     p.version_name = "v1.1.1.12";
     p.strategy = HookStrategy::CandidateBuilderDetour;
+    p.exact_known_version = true;
     p.timestamp = 0x6b0174c1;
     p.image_size = 0x02092000;
     p.native_selection = true;
@@ -59,6 +60,7 @@ DoubaoProfile ProfileV10023() {
     DoubaoProfile p;
     p.version_name = "v1.0.0.23";
     p.strategy = HookStrategy::PagingCountCallPatch;
+    p.exact_known_version = true;
     p.timestamp = 0x6ae856b7;
     p.image_size = 0x01f8d000;
     p.native_selection = false;
@@ -159,10 +161,12 @@ bool MatchByPeHeaders(const IMAGE_NT_HEADERS64* nt, DoubaoProfile& out) {
             return true;
         }
     }
-    // Unknown x64 build: attempt legacy pattern resolution; ResolveAndVerifyLayout
-    // will refuse to hook if signatures do not uniquely match.
+    // Unknown x64 build: enable interface-contract probe using PagingCountCallPatch.
+    // ResolveAndVerifyLayout requires every single hook site and native function
+    // interface to match uniquely across .text + .pdata; otherwise hooking is refused.
     out = ProfileV10023();
-    out.version_name = "unknown-x64";
+    out.version_name = "dynamic-x64";
+    out.exact_known_version = false;
     return true;
 }
 
@@ -225,6 +229,9 @@ bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) 
     } else if (profile.strategy == HookStrategy::PagingCountCallPatch) {
         const unsigned char count_probe[] = {0x48, 0x8b, 0x41, 0x10, 0x48, 0x2b, 0x41, 0x08};
         const auto* cursor = span.begin;
+        int site_matches = 0;
+        std::size_t matched_block_rva = 0;
+        std::size_t matched_count_rva = 0;
         while (cursor && cursor + 8 <= span.end) {
             const auto* block =
                 FindBytes(SectionSpan{cursor, span.end}, kPageBlockPrefix.data(),
@@ -243,17 +250,20 @@ bool ResolveAndVerifyLayout(const unsigned char* image, DoubaoProfile& profile) 
                             kPageBlockSuffix.size()) == 0;
             if (inside && suffix_ok &&
                 std::memcmp(call_target, count_probe, sizeof(count_probe)) == 0) {
-                profile.page_block_rva = static_cast<std::size_t>(block - image);
-                profile.hook_site_rva = profile.page_block_rva;
-                profile.candidate_count_rva = static_cast<std::size_t>(call_target - image);
-                profile.verified = true;
-                break;
+                matched_block_rva = static_cast<std::size_t>(block - image);
+                matched_count_rva = static_cast<std::size_t>(call_target - image);
+                ++site_matches;
             }
             cursor = block + 1;
         }
-        if (!profile.verified) {
+        // Strict interface contract: hook site must be uniquely identified across .text.
+        if (site_matches != 1) {
             return false;
         }
+        profile.page_block_rva = matched_block_rva;
+        profile.hook_site_rva = matched_block_rva;
+        profile.candidate_count_rva = matched_count_rva;
+        profile.verified = true;
     } else {
         return false;
     }
@@ -331,8 +341,9 @@ std::string CandidateTextUtf8(void* candidate) {
     return common::WideToUtf8(text, length);
 }
 
-bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& profile) {
-    if (!pid || !exe_base || profile.hook_site_rva == 0) {
+bool IsRemoteContractPatched(DWORD pid, HMODULE exe_base,
+                             const ResolvedProfileSnapshot& contract) {
+    if (!pid || !exe_base || contract.hook_site_rva == 0) {
         return false;
     }
     HANDLE process = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
@@ -341,10 +352,11 @@ bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& p
     }
 
     const auto base_addr = reinterpret_cast<std::uintptr_t>(exe_base);
-    const auto site_addr = base_addr + profile.hook_site_rva;
+    const auto site_addr = base_addr + contract.hook_site_rva;
+    const auto strategy = static_cast<HookStrategy>(contract.strategy);
     bool patched = false;
 
-    if (profile.strategy == HookStrategy::CandidateBuilderDetour) {
+    if (strategy == HookStrategy::CandidateBuilderDetour) {
         unsigned char first = 0;
         SIZE_T read = 0;
         if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), &first,
@@ -352,15 +364,15 @@ bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& p
             read == sizeof(first)) {
             patched = (first == 0xe9);
         }
-    } else if (profile.strategy == HookStrategy::PagingCountCallPatch) {
+    } else if (strategy == HookStrategy::PagingCountCallPatch) {
         unsigned char block[8]{};
         SIZE_T read = 0;
         if (ReadProcessMemory(process, reinterpret_cast<const void*>(site_addr), block,
                               sizeof(block), &read) &&
             read == sizeof(block)) {
-            const auto orig_target = base_addr + profile.candidate_count_rva;
+            const auto orig_target = base_addr + contract.candidate_count_rva;
             std::uintptr_t relay_target = 0;
-            if (ValidatePagingCallBlockPatch(block, site_addr, profile.count_call_offset,
+            if (ValidatePagingCallBlockPatch(block, site_addr, contract.count_call_offset,
                                              orig_target, relay_target)) {
                 unsigned char relay_bytes[9]{};
                 SIZE_T relay_read = 0;
@@ -375,6 +387,18 @@ bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& p
 
     CloseHandle(process);
     return patched;
+}
+
+bool IsRemoteHookSitePatched(DWORD pid, HMODULE exe_base, const DoubaoProfile& profile) {
+    ResolvedProfileSnapshot snap;
+    snap.verified = profile.verified;
+    snap.pid = pid;
+    snap.strategy = static_cast<std::int32_t>(profile.strategy);
+    snap.native_selection = profile.native_selection;
+    snap.count_call_offset = profile.count_call_offset;
+    snap.hook_site_rva = profile.hook_site_rva;
+    snap.candidate_count_rva = profile.candidate_count_rva;
+    return IsRemoteContractPatched(pid, exe_base, snap);
 }
 
 }  // namespace doubao_table::target

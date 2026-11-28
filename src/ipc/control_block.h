@@ -1,6 +1,8 @@
 #pragma once
 
 #ifdef _WIN32
+#include "target/patch_verify.h"
+
 #include <windows.h>
 
 #include <cstddef>
@@ -13,7 +15,7 @@ namespace doubao_table::ipc {
 inline constexpr wchar_t kLoaderMutex[] = L"Local\\DoubaoTableHook.Loader";
 inline constexpr wchar_t kTrayMutex[] = L"Local\\DoubaoTableHook.Tray";
 inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control";
-inline constexpr LONG kProtocolVersion = 4;
+inline constexpr LONG kProtocolVersion = 5;
 
 // Tear-free cross-process fixed-size string slot protected by a seqlock.
 template <std::size_t Capacity>
@@ -60,6 +62,66 @@ struct SeqlockText {
     }
 };
 
+// Tear-free cross-process slot carrying Service's dynamically verified interface contract.
+struct SeqlockProfile {
+    volatile LONG version;  // odd while writing, even when stable
+    volatile LONG verified;
+    volatile LONG pid;
+    volatile LONG strategy;
+    volatile LONG native_selection;
+    volatile LONG count_call_offset;
+    volatile LONG64 hook_site_rva;
+    volatile LONG64 candidate_count_rva;
+
+    void Write(const target::ResolvedProfileSnapshot& snap) {
+        InterlockedIncrement(&version);
+        MemoryBarrier();
+        InterlockedExchange(&verified, snap.verified ? 1 : 0);
+        InterlockedExchange(&pid, static_cast<LONG>(snap.pid));
+        InterlockedExchange(&strategy, static_cast<LONG>(snap.strategy));
+        InterlockedExchange(&native_selection, snap.native_selection ? 1 : 0);
+        InterlockedExchange(&count_call_offset, static_cast<LONG>(snap.count_call_offset));
+        InterlockedExchange64(&hook_site_rva, static_cast<LONG64>(snap.hook_site_rva));
+        InterlockedExchange64(&candidate_count_rva, static_cast<LONG64>(snap.candidate_count_rva));
+        MemoryBarrier();
+        InterlockedIncrement(&version);
+    }
+
+    bool Read(target::ResolvedProfileSnapshot& out) const {
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            const LONG v1 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
+            if ((v1 & 1) != 0) {
+                YieldProcessor();
+                continue;
+            }
+            MemoryBarrier();
+            target::ResolvedProfileSnapshot copy;
+            copy.verified = InterlockedCompareExchange(
+                                const_cast<volatile LONG*>(&verified), 0, 0) != 0;
+            copy.pid = static_cast<std::uint32_t>(
+                InterlockedCompareExchange(const_cast<volatile LONG*>(&pid), 0, 0));
+            copy.strategy = static_cast<std::int32_t>(
+                InterlockedCompareExchange(const_cast<volatile LONG*>(&strategy), 0, 0));
+            copy.native_selection = InterlockedCompareExchange(
+                                        const_cast<volatile LONG*>(&native_selection), 0, 0) != 0;
+            copy.count_call_offset = static_cast<std::size_t>(
+                InterlockedCompareExchange(const_cast<volatile LONG*>(&count_call_offset), 0, 0));
+            copy.hook_site_rva = static_cast<std::size_t>(
+                InterlockedCompareExchange64(const_cast<volatile LONG64*>(&hook_site_rva), 0, 0));
+            copy.candidate_count_rva = static_cast<std::size_t>(
+                InterlockedCompareExchange64(
+                    const_cast<volatile LONG64*>(&candidate_count_rva), 0, 0));
+            MemoryBarrier();
+            const LONG v2 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
+            if (v1 == v2) {
+                out = copy;
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 // Minimal, cleaned-up shared memory state between Loader, Client Hook, and Service Hook.
 // All obsolete full-pinyin rewrite / probe fields from v6.1 have been removed.
 struct ControlBlock {
@@ -99,6 +161,7 @@ struct ControlBlock {
     volatile LONG service_inserts;
     volatile LONG last_call_ms;
     volatile LONG last_insert_ms;
+    SeqlockProfile resolved_profile;
 };
 
 // The loader owns kLoaderMutex for the lifetime of the session.
@@ -212,6 +275,11 @@ public:
     void SetServiceHookResult(LONG value) {
         if (state_) {
             InterlockedExchange(&state_->service_hook_result, value);
+        }
+    }
+    void PublishResolvedProfile(const target::ResolvedProfileSnapshot& snap) {
+        if (state_) {
+            state_->resolved_profile.Write(snap);
         }
     }
     void MarkServiceCall() {
@@ -370,6 +438,9 @@ public:
     }
     LONG ServiceHookResult() const {
         return state_ ? InterlockedCompareExchange(&state_->service_hook_result, 0, 0) : -1;
+    }
+    bool ReadResolvedProfile(target::ResolvedProfileSnapshot& out) const {
+        return state_ && state_->resolved_profile.Read(out);
     }
     LONG ServiceCalls() const {
         return state_ ? InterlockedCompareExchange(&state_->service_calls, 0, 0) : 0;

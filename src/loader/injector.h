@@ -42,6 +42,7 @@ private:
     DWORD RecoverPollutedService();
     void InjectIntoService(DWORD pid, DWORD session);
     void RefreshActiveProfile(DWORD pid);
+    bool ResolveHealthCheckContract(DWORD pid, target::ResolvedProfileSnapshot& out) const;
 
     static DWORD WINAPI WatchThreadProc(LPVOID param);
     static DWORD WINAPI SweepThreadProc(LPVOID param);
@@ -56,6 +57,7 @@ private:
     HMODULE local_module_ = nullptr;
     std::mutex inject_mutex_;
     DWORD injected_pid_ = 0;
+    DWORD unsupported_pid_ = 0;
     target::DoubaoProfile active_profile_{};
     bool profile_detected_ = false;
 

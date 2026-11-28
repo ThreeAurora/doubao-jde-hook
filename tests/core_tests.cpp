@@ -540,6 +540,43 @@ void TestPagingCallPatchVerification() {
         EXPECT(MatchesPagingRelayPrologue(valid_relay));
         EXPECT(!MatchesPagingRelayPrologue(invalid_relay));
     }
+
+    // 5. Dynamic interface-verified profile contract selection (Service -> Loader feedback)
+    {
+        ResolvedProfileSnapshot file_default{};
+        file_default.pid = 777;
+        file_default.strategy = 1;
+        file_default.count_call_offset = 3;
+        file_default.hook_site_rva = 0x00f18ac0;
+        file_default.candidate_count_rva = 0x01053fc0;
+
+        ResolvedProfileSnapshot service_unverified{};
+        service_unverified.verified = false;
+        service_unverified.pid = 777;
+
+        ResolvedProfileSnapshot selected{};
+        // Unknown build before Service verifies interface -> MUST NOT trust guessed file RVAs!
+        EXPECT(!SelectHealthCheckContract(777, service_unverified, false, file_default, selected));
+
+        // Known exact version before Service publishes -> may use exact file RVAs
+        EXPECT(SelectHealthCheckContract(777, service_unverified, true, file_default, selected));
+        EXPECT(selected.hook_site_rva == 0x00f18ac0);
+
+        // Unknown build AFTER Service uniquely verifies interfaces -> uses Service's real RVAs!
+        ResolvedProfileSnapshot service_dynamic{};
+        service_dynamic.verified = true;
+        service_dynamic.pid = 777;
+        service_dynamic.strategy = 1;
+        service_dynamic.count_call_offset = 3;
+        service_dynamic.hook_site_rva = 0x00fa1234;
+        service_dynamic.candidate_count_rva = 0x010b5678;
+        EXPECT(SelectHealthCheckContract(777, service_dynamic, false, file_default, selected));
+        EXPECT(selected.hook_site_rva == 0x00fa1234);
+        EXPECT(selected.candidate_count_rva == 0x010b5678);
+
+        // Stale PID snapshot from an older ImeService instance -> MUST NOT be used!
+        EXPECT(!SelectHealthCheckContract(888, service_dynamic, false, file_default, selected));
+    }
 }
 
 void TestSchemeOverrides() {

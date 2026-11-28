@@ -322,10 +322,25 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
     auto* image = reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
     if (!target::DetectProfileFromImage(image, g_profile)) {
         g_logger.Log("service", "unsupported ImeService PE image");
+        ipc::ControlView view;
+        if (view) {
+            target::ResolvedProfileSnapshot failed{};
+            failed.pid = GetCurrentProcessId();
+            std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
+            view.PublishResolvedProfile(failed);
+        }
         return ERROR_NOT_SUPPORTED;
     }
     if (!target::ResolveAndVerifyLayout(image, g_profile)) {
-        g_logger.Log("service", "layout verification failed for %s", g_profile.version_name);
+        g_logger.Log("service", "interface contract verification failed for %s",
+                     g_profile.version_name);
+        ipc::ControlView view;
+        if (view) {
+            target::ResolvedProfileSnapshot failed{};
+            failed.pid = GetCurrentProcessId();
+            std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
+            view.PublishResolvedProfile(failed);
+        }
         return ERROR_NOT_SUPPORTED;
     }
     g_native = target::BindNativeFunctions(image, g_profile);
@@ -342,6 +357,21 @@ DWORD InitializeServiceHook(HMODULE hook_module) {
 
     g_logger.Log("service", "install %s strategy=%d status=%lu", g_profile.version_name,
                  static_cast<int>(g_profile.strategy), status);
+    {
+        ipc::ControlView view;
+        if (view) {
+            target::ResolvedProfileSnapshot snap;
+            snap.verified = (status == ERROR_SUCCESS && g_profile.verified);
+            snap.pid = GetCurrentProcessId();
+            snap.strategy = static_cast<std::int32_t>(g_profile.strategy);
+            snap.native_selection = g_profile.native_selection;
+            snap.count_call_offset = g_profile.count_call_offset;
+            snap.hook_site_rva = g_profile.hook_site_rva;
+            snap.candidate_count_rva = g_profile.candidate_count_rva;
+            std::lock_guard<std::mutex> write_lock(g_ipc_write_mutex);
+            view.PublishResolvedProfile(snap);
+        }
+    }
     return status;
 }
 
