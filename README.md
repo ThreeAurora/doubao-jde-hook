@@ -43,9 +43,9 @@
 ### 稳定性
 
 - **候选不会突然消失**：在豆包客户端、微信、QQ 等 Chromium/Electron/TSF 窗口里，采用多重判断，无法确定时保留组码，绝不默认英文。
-- **桥接会话安全校准**：全拼简句模式按 `pipe` 隔离会话并附带 IPC `composition_generation`，每次同步前读取豆包真实组合（`RpcPipe_GetCompTextUtf8`）；真实组合为空绝不补发退格，状态漂移或分歧时仅对活动组合通过私有缓冲 `VK_ESCAPE` 取消后全量重建。
+- **桥接会话与外部重置闭环**：全拼简句模式按 `pipe` 隔离会话（并延伸至 `HookGetComp` 显示回显）与 IPC `composition_generation`；鼠标选词、点空白取消或同窗口切输入框触发活动→非活动跃迁时，Client 向 Loader 发出定向外部重置（按 PID/HWND 过滤，不误伤后台进程）自动清空旧码；每次同步前读取豆包真实组合校准，空组合绝不补发退格，漂移或分歧时仅对活动组合通过私有缓冲 `VK_ESCAPE` 取消后重建，并带同线程重入守卫。
 - **不会偷偷重启输入法**：仅记录停滞现场（`insert-stall.log`），不在打字中途自动杀服务。
-- **启动自守卫**：启动时终止旧 loader、恢复被旧版本 DLL 污染的 `ImeService`、清理其他进程残留旧 DLL，并校验目标版本补丁生效（`v1.1.1.12` 检查 `0xE9` 跳板，`v1.0.0.23` 完整校验 8 字节 `call` 块及 relay 前缀）。
+- **启动自守卫与接口契约校验**：启动时终止旧 loader、恢复被旧版本 DLL 污染的 `ImeService`、清理其他进程残留旧 DLL；服务端要求 Hook 点与全部 5 个原生接口经 `.text`/`.pdata` 唯一匹配，并将验证通过的真实 RVA 经共享内存回传给 Loader 做远程补丁健康检查（接口不满足则安全拒绝挂接）。
 
 ## 托盘菜单
 
@@ -73,8 +73,9 @@
 ## 兼容性
 
 - Windows x64。
-- 已适配豆包 `v1.1.1.12`，保留 `v1.0.0.23` 兼容路径。
-- 其他 x64 版本若关键签名不符，会**拒绝挂接**而不是强行写内存。
+- 精确适配豆包 `v1.1.1.12` 与 `v1.0.0.23`。
+- 对其他 x64 小版本启用**严格二进制接口自检**：只有当 `PagingCountCallPatch` 挂接点在 `.text` 中唯一命中 **1 处**，且全部 5 个原生接口函数经 `.pdata` 均唯一命中 **1 处**时才允许挂接，并把实际解析出的 RVA 回传 Loader 校验；只要任意接口不满足即拒绝挂接，绝不盲写内存。
+- 客户端侧同样校验 `tsf-oime-core.dll` 对 `doubaoime-rpc-new.dll` 的 4 个导入接口完整存在。
 - 不修改豆包安装目录与配置，不联网。
 
 ## 目录结构
@@ -93,8 +94,9 @@ doubao-jde-hook/
 │   │   ├── unified_index.*      # 可选 DBIX v1 二进制索引
 │   │   ├── shuangpin.*          # 小鹤/简单鹤双拼解码与全拼简句分流
 │   │   ├── bridge_session.*     # 桥接组合校准状态机
+│   │   ├── raw_buffer.*         # 窗口码流缓冲与外部组合重置状态机
 │   │   └── pipeline.*           # 候选翻译与过滤管线
-│   ├── ipc/control_block.h      # 共享内存控制块（v3，含 SeqlockText 与 generation）
+│   ├── ipc/control_block.h      # 共享内存控制块（v5，含 SeqlockText、外部重置与已验证 Profile 回传）
 │   ├── target/                  # 豆包版本 Profile 表、补丁校验与 x64 Trampoline 重定位
 │   ├── service/                 # ImeService.exe 服务端 Hook
 │   ├── client/                  # 前台进程 DLL（TSF 组码探测、GetComp 回显、全拼桥接）
