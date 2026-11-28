@@ -19,11 +19,14 @@ extern "C" __declspec(dllexport) LRESULT CALLBACK DoubaoTableHookProc(int code, 
         } else
 #endif
         {
-            if (wparam == WM_KEYDOWN || wparam == WM_KEYUP || wparam == WM_CHAR ||
-                wparam == WM_SETFOCUS || wparam == WM_KILLFOCUS ||
-                wparam == WM_IME_STARTCOMPOSITION || wparam == WM_IME_ENDCOMPOSITION ||
-                wparam == WM_IME_COMPOSITION) {
-                doubao_table::client::PublishCompositionState();
+            if (const auto* msg = reinterpret_cast<const MSG*>(lparam)) {
+                const UINT message = msg->message;
+                if (message == WM_KEYDOWN || message == WM_KEYUP || message == WM_CHAR ||
+                    message == WM_SETFOCUS || message == WM_KILLFOCUS ||
+                    message == WM_IME_STARTCOMPOSITION || message == WM_IME_ENDCOMPOSITION ||
+                    message == WM_IME_COMPOSITION) {
+                    doubao_table::client::PublishCompositionState();
+                }
             }
             doubao_table::client::EnsureClientHook();
         }

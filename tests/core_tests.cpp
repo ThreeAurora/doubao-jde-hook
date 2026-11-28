@@ -756,6 +756,30 @@ void TestMultiClientResetQueue() {
     }
 }
 
+void TestDetourPatchVerification() {
+    using namespace doubao_table::target;
+
+    const std::uintptr_t site = 0x14101274bULL;
+    const unsigned char forward[5] = {0xe9, 0x23, 0x01, 0, 0};
+    const unsigned char backward[5] = {0xe9, 0x00, 0xf0, 0xff, 0xff};
+    const unsigned char original[5] = {0x45, 0x84, 0xff, 0x75, 0x28};
+    std::uintptr_t target = 0;
+    EXPECT(ValidateDetourPatch(forward, sizeof(forward), site, target));
+    EXPECT(target == site + 5 + 0x123);
+    EXPECT(ValidateDetourPatch(backward, sizeof(backward), site, target));
+    EXPECT(target == site + 5 - 0x1000);
+    EXPECT(!ValidateDetourPatch(original, sizeof(original), site, target));
+    EXPECT(!ValidateDetourPatch(forward, sizeof(forward) - 1, site, target));
+    EXPECT(!ValidateDetourPatch(backward, sizeof(backward), 0x0ffb, target));
+    EXPECT(!ValidateDetourPatch(backward, sizeof(backward), 0x0ffa, target));
+
+    const unsigned char prologue[4] = {0x55, 0x48, 0x89, 0xe5};
+    const unsigned char wrong_prologue[4] = {0x55, 0x48, 0x89, 0xe4};
+    EXPECT(MatchesDetourRelayPrologue(prologue, sizeof(prologue)));
+    EXPECT(!MatchesDetourRelayPrologue(wrong_prologue, sizeof(wrong_prologue)));
+    EXPECT(!MatchesDetourRelayPrologue(prologue, sizeof(prologue) - 1));
+}
+
 void TestPagingCallPatchVerification() {
     using namespace doubao_table::target;
 
@@ -880,6 +904,7 @@ int main() {
     TestBridgeSessionCalibration();
     TestRawBufferAndBridgeEndToEnd();
     TestMultiClientResetQueue();
+    TestDetourPatchVerification();
     TestPagingCallPatchVerification();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";
