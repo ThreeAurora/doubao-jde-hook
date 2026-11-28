@@ -912,8 +912,16 @@ bool ProbeChineseInputNow(HWND window) {
         DWORD sentence = 0;
         const BOOL queried = ImmGetConversionStatus(context, &conversion, &sentence);
         ImmReleaseContext(window, context);
-        if (queried) {
-            return (conversion & IME_CMODE_NATIVE) != 0;
+        // Same trap as the default IME window below: doubao is a TSF input
+        // method and does not keep the legacy IMM conversion status up to
+        // date. A real window (notepad, an edit control, a classic dialog)
+        // always hands back a context, and it answered alphanumeric while
+        // doubao was plainly composing Chinese — which emptied the code
+        // buffer on every letter. Only an explicit native bit counts as
+        // evidence of Chinese; its absence is not evidence of English, so
+        // fall through to the layout check.
+        if (queried && (conversion & IME_CMODE_NATIVE) != 0) {
+            return true;
         }
     }
     const HWND ime_window = ImmGetDefaultIMEWnd(window);
