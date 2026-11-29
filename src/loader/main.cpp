@@ -118,12 +118,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     }
 
     loader::DiagCollector diagnostics(control);
-    const bool diag_started = diagnostics.Start(app_dir);
+    const bool diagnostics_enabled = loader::ReadSetting(L"Diagnostics", 0) != 0;
+    const bool diag_started = diagnostics_enabled && diagnostics.Start(app_dir);
     common::FlushLoaderDiagnostics(control);
     EmitDiagEvent(&control, DiagEventId::IpcOwnerStart, DiagLevel::Info,
                   {control.reused_mapping(), control.security_mask(), ctrl_err,
                    sizeof(ipc::ControlBlock), ipc::kProtocolVersion});
-    if (!diag_started) {
+    if (diagnostics_enabled && !diag_started) {
         EmitDiagEvent(&control, DiagEventId::LoaderOperation, DiagLevel::Error,
                       {DiagCode(core::LoaderOperationKind::StartDiagnostics), false,
                        diagnostics.LastWriteError()});
