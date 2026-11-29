@@ -4,16 +4,18 @@
 #include "common/log.h"
 #include "core/alias_rule.h"
 #include "core/code_table.h"
-#include "core/raw_buffer.h"
+#include "core/key_state.h"
 #include "core/scheme.h"
 #include "ipc/control_block.h"
 #include "loader/injector.h"
 
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -28,74 +30,97 @@ inline constexpr UINT kMsgSelectionKey = WM_APP + 2;
 inline constexpr UINT kMsgPageKey = WM_APP + 3;
 inline constexpr UINT kMsgDirectCommit = WM_APP + 4;
 inline constexpr UINT kMsgFlushLiteral = WM_APP + 5;
+inline constexpr UINT kMsgForegroundChanged = WM_APP + 6;
+inline constexpr UINT kMsgProbeIme = WM_APP + 7;
 
 // Rime Processor-inspired keyboard state machine.
 class KeyboardProcessor {
 public:
     KeyboardProcessor(const core::Scheme& scheme, const std::filesystem::path& table_path,
-                      ipc::ControlOwner* control, ServiceManager* service,
-                      common::FileLogger* logger);
+                      ipc::ControlOwner* control, ServiceManager* service);
     ~KeyboardProcessor();
 
-    void SetAsyncWindow(HWND window) { async_window_ = window; }
-    bool InstallHook();
+    bool InstallHook(HWND async_window, DWORD& error);
     void UninstallHook();
 
-    // Executed on the tray message loop (outside WH_KEYBOARD_LL).
-    void HandleAsyncSelection();
-    void HandleAsyncPage();
-    void HandleAsyncDirectCommit();
-    void HandleAsyncFlushLiteral();
+    // Executed on the tray message loop.
+    void RefreshCodeTable();
+    void RefreshImeState(WPARAM request, HWND foreground);
+    bool SetBridgeMode(bool enabled);
+    void HandleAsyncKey(WORD key, HWND foreground);
+    void HandleAsyncDirectCommit(HWND foreground, LPARAM payload);
+    void HandleAsyncFlushLiteral(HWND foreground, LPARAM payload);
+    void DiscardPendingActions();
 
 private:
+    static DWORD WINAPI HookThreadProc(LPVOID param);
     static LRESULT CALLBACK HookProc(int code, WPARAM wparam, LPARAM lparam);
     LRESULT ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRUCT* event);
 
-    void PublishRaw(bool bump_generation = false);
-    void ConsumePendingExternalReset();
-    bool IsChineseInputActive(HWND window);
+    void ReportSlowCallback(std::uint64_t callback, std::uint64_t start, std::uint64_t local_end,
+                            std::uint64_t end, bool forwarded);
+    void HandleForegroundChange(HWND foreground, DWORD pid, DWORD tid);
+    bool ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& event, core::RawReason& reason);
+    bool PostAction(UINT message, WPARAM wparam, LPARAM lparam, core::AsyncActionKind action,
+                    HWND foreground);
+    void PublishRaw(core::RawReason reason, core::RawOperation operation, std::size_t before);
+    void NoteRaw(core::RawOperation operation, core::RawReason reason, std::size_t before,
+                 std::size_t after, bool published);
+    void NoteDecision(core::RawReason reason, core::RawKey key, bool down, bool swallowed);
+    unsigned KeyStateBits() const;
+    std::uint64_t WindowToken(std::uint64_t window) const;
+    bool ConsumePendingExternalReset();
+    void UpdateImeState(bool foreground_changed, bool refresh);
+    void ReleaseAliasKey();
     bool DoubaoVerifiedRaw();
     bool TryScheduleDirectSimpleSelection(WORD key);
-    void ScheduleFlushAsLiteral();
+    void ScheduleFlushAsLiteral(std::string text);
 
     core::Scheme scheme_;
     core::AliasEngine aliases_;
-    core::CodeTable code_table_;
+    std::mutex table_mutex_;
+    std::unique_ptr<const core::CodeTable> code_table_;
+
     core::RawBufferManager raw_buffer_;
+    core::RawKeyState key_state_;
     std::filesystem::path table_path_;
     ipc::ControlOwner* control_ = nullptr;
     ServiceManager* service_ = nullptr;
-    common::FileLogger* logger_ = nullptr;
+    std::size_t published_length_ = 0;
+    std::uint64_t last_slow_warn_ms_ = 0;
+    std::uint64_t last_slow_error_ms_ = 0;
 
     HWND async_window_ = nullptr;
-    HHOOK hook_ = nullptr;
+    HANDLE hook_thread_ = nullptr;
+    DWORD hook_thread_id_ = 0;
+    HANDLE hook_ready_ = nullptr;
+    DWORD hook_start_error_ = ERROR_SUCCESS;
+    std::atomic<bool> stop_requested_{false};
 
     HWND raw_foreground_ = nullptr;
+    DWORD foreground_tid_ = 0;
     std::int32_t reset_ring_cursor_ = 0;
 
-    WORD pending_selection_key_ = 0;
-    WORD suppress_selection_up_ = 0;
-    WORD pending_page_key_ = 0;
-    WORD suppress_page_up_ = 0;
-    bool selection_pending_ = false;
-    bool uppercase_suppressed_ = false;
-    bool injecting_key_ = false;
+    struct SelectionKey {
+        bool intercepted = false;
+        WORD replacement = 0;
+        HWND foreground = nullptr;
+    };
+    std::array<SelectionKey, 2> selection_keys_{};
+    bool suppress_tab_up_ = false;
 
     WORD alias_down_physical_ = 0;
     WORD alias_down_mapped_ = 0;
-    bool alias_down_active_ = false;
 
     LONG candidate_seen_seq_ = 0;
+    bool candidate_read_busy_ = false;
     ULONGLONG candidate_seen_tick_ = 0;
 
-    std::atomic<bool> ime_state_dirty_{true};
-    HWND ime_cache_window_ = nullptr;
-    ULONGLONG ime_cache_tick_ = 0;
-    bool ime_cache_value_ = true;
-
-    std::mutex async_mutex_;
-    std::string pending_commit_text_;
-    std::string pending_flush_text_;
+    HKL ime_layout_ = nullptr;
+    WPARAM ime_probe_request_ = 0;
+    ULONGLONG ime_probe_tick_ = 0;
+    bool ime_probe_pending_ = false;
+    bool chinese_input_ = true;
 };
 
 }  // namespace doubao_table::loader

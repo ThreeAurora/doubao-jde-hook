@@ -1,16 +1,15 @@
 ﻿$ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-$root = 'E:\CCSpace\projects\2026\09\豆包五笔词表逆向'
-$base = Join-Path $root 'doubao-hook-next'
+$root = $PSScriptRoot
 $srcDir = Join-Path $root 'src'
-$out = Join-Path $base 'dist\x64-guarded'
-$compiler = 'E:\mingw64\bin\x86_64-w64-mingw32-g++.exe'
-$windres = 'E:\mingw64\bin\windres.exe'
+$out = Join-Path $root 'dist\x64-guarded'
+$compiler = if ($env:CXX) { $env:CXX } else { 'E:\mingw64\bin\x86_64-w64-mingw32-g++.exe' }
+$windres = if ($env:WINDRES) { $env:WINDRES } else { 'E:\mingw64\bin\windres.exe' }
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-Copy-Item -LiteralPath (Join-Path $base 'dist\x64-selfheal\code_table.txt') -Destination (Join-Path $out 'code_table.txt') -Force
-Copy-Item -LiteralPath (Join-Path $base 'dist\x64-selfheal\aux1.tsv') -Destination (Join-Path $out 'aux1.tsv') -Force
+Copy-Item -LiteralPath (Join-Path $root 'dist\x64-selfheal\code_table.txt') -Destination (Join-Path $out 'code_table.txt') -Force
+Copy-Item -LiteralPath (Join-Path $root 'dist\x64-selfheal\aux1.tsv') -Destination (Join-Path $out 'aux1.tsv') -Force
 
 $dllSources = @(
     'common/log.cpp',
@@ -22,6 +21,7 @@ $dllSources = @(
     'core/pipeline.cpp',
     'core/shuangpin.cpp',
     'core/bridge_session.cpp',
+    'core/raw_buffer.cpp',
     'target/doubao_profile.cpp',
     'target/trampoline.cpp',
     'service/service_hook.cpp',
@@ -35,7 +35,12 @@ $loaderSources = @(
     'core/alias_rule.cpp',
     'core/code_table.cpp',
     'core/raw_buffer.cpp',
+    'core/key_state.cpp',
     'target/doubao_profile.cpp',
+    'core/diag_format.cpp',
+    'core/diag_health.cpp',
+    'loader/diag_collector.cpp',
+    'loader/diag_writer.cpp',
     'loader/settings.cpp',
     'loader/payload.cpp',
     'loader/injector.cpp',
@@ -46,18 +51,18 @@ $loaderSources = @(
 
 Push-Location -LiteralPath $srcDir
 try {
-    & $compiler -std=c++17 -Os -s -DUNICODE -D_UNICODE -I. -shared `
+    & $compiler -std=c++17 -Os -s -Wall -Wextra -DUNICODE -D_UNICODE -I. -shared `
         @dllSources `
         -o (Join-Path $out 'DoubaoTableHook.dll') -luser32 -lkernel32 -limm32 `
         -lole32 -luuid `
-        -static-libgcc -static-libstdc++
+        -static -static-libgcc -static-libstdc++
     if ($LASTEXITCODE -ne 0) {
         throw "DLL compile failed: $LASTEXITCODE"
     }
 
     Push-Location -LiteralPath $root
     try {
-        & $windres (Join-Path $srcDir 'tray_resources.rc') -o (Join-Path $out 'resources.o')
+        & $windres -I $out (Join-Path $srcDir 'tray_resources.rc') -o (Join-Path $out 'resources.o')
     }
     finally {
         Pop-Location
@@ -66,9 +71,9 @@ try {
         throw "Resource compile failed: $LASTEXITCODE"
     }
 
-    & $compiler -std=c++17 -Os -s -DUNICODE -D_UNICODE -I. @loaderSources `
+    & $compiler -std=c++17 -Os -s -Wall -Wextra -DUNICODE -D_UNICODE -I. @loaderSources `
         (Join-Path $out 'resources.o') -o (Join-Path $out 'DoubaoTableHook.exe') `
-        -luser32 -lkernel32 -lshell32 -ladvapi32 -limm32 -static-libgcc -static-libstdc++ -mwindows
+        -luser32 -lkernel32 -lshell32 -ladvapi32 -limm32 -static -static-libgcc -static-libstdc++ -mwindows
     if ($LASTEXITCODE -ne 0) {
         throw "EXE link failed: $LASTEXITCODE"
     }

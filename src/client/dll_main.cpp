@@ -10,26 +10,55 @@ extern "C" __declspec(dllexport) DWORD WINAPI DoubaoTableInitialize() {
 }
 #endif
 
+namespace {
+
+using doubao_table::core::ClientMessageClass;
+
+ClientMessageClass ClassifyClientMessage(UINT message) {
+    switch (message) {
+        case WM_KEYDOWN:
+        case WM_KEYUP:
+        case WM_CHAR:
+            return ClientMessageClass::Key;
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            return ClientMessageClass::Focus;
+        case WM_IME_STARTCOMPOSITION:
+            return ClientMessageClass::ImeStartComposition;
+        case WM_IME_ENDCOMPOSITION:
+            return ClientMessageClass::ImeEndComposition;
+        case WM_IME_COMPOSITION:
+            return ClientMessageClass::ImeComposition;
+        default:
+            return ClientMessageClass::None;
+    }
+}
+
+void HandleClientHookMessage(WPARAM wparam, LPARAM lparam) {
+    if (const auto* message = reinterpret_cast<const MSG*>(lparam);
+        message && wparam == PM_REMOVE) {
+        const auto category = ClassifyClientMessage(message->message);
+        if (category != ClientMessageClass::None) {
+            doubao_table::client::PublishCompositionState(category);
+        }
+    }
+    doubao_table::client::EnsureClientHook();
+}
+
+}  // namespace
+
 extern "C" __declspec(dllexport) LRESULT CALLBACK DoubaoTableHookProc(int code, WPARAM wparam,
-                                                                       LPARAM lparam) {
+                                                                      LPARAM lparam) {
     if (code >= 0) {
 #ifdef _WIN64
         if (doubao_table::service::IsImeServiceProcess()) {
             doubao_table::service::EnsureServiceHook(doubao_table::client::SelfModule());
-        } else
-#endif
-        {
-            if (const auto* msg = reinterpret_cast<const MSG*>(lparam)) {
-                const UINT message = msg->message;
-                if (message == WM_KEYDOWN || message == WM_KEYUP || message == WM_CHAR ||
-                    message == WM_SETFOCUS || message == WM_KILLFOCUS ||
-                    message == WM_IME_STARTCOMPOSITION || message == WM_IME_ENDCOMPOSITION ||
-                    message == WM_IME_COMPOSITION) {
-                    doubao_table::client::PublishCompositionState();
-                }
-            }
-            doubao_table::client::EnsureClientHook();
+        } else {
+            HandleClientHookMessage(wparam, lparam);
         }
+#else
+        HandleClientHookMessage(wparam, lparam);
+#endif
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }

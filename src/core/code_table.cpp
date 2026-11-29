@@ -35,18 +35,16 @@ bool CodeTable::LoadFromStream(std::istream& input) {
             continue;
         }
 
-        const auto separator = std::find_if(line.begin(), line.end(), [](unsigned char c) {
-            return std::isspace(c) != 0;
-        });
+        const auto separator = std::find_if(line.begin(), line.end(),
+                                            [](unsigned char c) { return std::isspace(c) != 0; });
         if (separator == line.begin() || separator == line.end()) {
             continue;
         }
 
         TableEntry entry;
         entry.code.assign(line.begin(), separator);
-        const auto text_begin = std::find_if_not(separator, line.end(), [](unsigned char c) {
-            return std::isspace(c) != 0;
-        });
+        const auto text_begin = std::find_if_not(
+            separator, line.end(), [](unsigned char c) { return std::isspace(c) != 0; });
         if (text_begin == line.end()) {
             continue;
         }
@@ -65,9 +63,8 @@ bool CodeTable::LoadFromStream(std::istream& input) {
             if (result.ec == std::errc{} &&
                 result.ptr == possible_weight.data() + possible_weight.size()) {
                 entry.weight = weight;
-                entry.text = common::TrimAscii(
-                    std::string_view(entry.text.data(),
-                                     static_cast<std::size_t>(last_space - entry.text.begin())));
+                entry.text = common::TrimAscii(std::string_view(
+                    entry.text.data(), static_cast<std::size_t>(last_space - entry.text.begin())));
             }
         }
         if (!entry.text.empty()) {
@@ -115,19 +112,17 @@ bool CodeTable::Load(const std::filesystem::path& path) {
 }
 
 bool CodeTable::ReloadIfChanged(const std::filesystem::path& path) {
+    return NeedsReload(path) ? Load(path) : loaded_;
+}
+
+bool CodeTable::NeedsReload(const std::filesystem::path& path) const {
     std::error_code ec;
     const auto mtime = std::filesystem::last_write_time(path, ec);
     if (ec) {
-        return loaded_;
+        return false;
     }
     const auto fsize = std::filesystem::file_size(path, ec);
-    if (ec) {
-        return loaded_;
-    }
-    if (loaded_ && mtime == last_write_time_ && fsize == last_file_size_) {
-        return true;
-    }
-    return Load(path);
+    return !ec && (!loaded_ || mtime != last_write_time_ || fsize != last_file_size_);
 }
 
 std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t limit,
@@ -136,35 +131,61 @@ std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t li
         return {};
     }
 
-    std::vector<std::size_t> matches;
     const auto begin = std::lower_bound(
         entries_.begin(), entries_.end(), code,
         [](const TableEntry& entry, std::string_view value) { return entry.code < value; });
-    for (auto it = begin; it != entries_.end() && HasPrefix(it->code, code); ++it) {
-        if (exclude_abbreviated && it->code.size() != common::Utf8CharLength(it->text) * 2) {
-            continue;
-        }
-        matches.push_back(static_cast<std::size_t>(std::distance(entries_.begin(), it)));
-    }
-
-    std::stable_sort(matches.begin(), matches.end(), [&](std::size_t left, std::size_t right) {
-        const auto& a = entries_[left];
-        const auto& b = entries_[right];
-        const bool a_exact = a.code == code;
-        const bool b_exact = b.code == code;
+    const auto eligible = [&](const TableEntry& entry) {
+        return !exclude_abbreviated || entry.code.size() == common::Utf8CharLength(entry.text) * 2;
+    };
+    const auto ranks_before = [&](const TableEntry* a, const TableEntry* b) {
+        const bool a_exact = a->code == code;
+        const bool b_exact = b->code == code;
         if (a_exact != b_exact) {
             return a_exact;
         }
-        if (a.weight != b.weight) {
-            return a.weight > b.weight;
+        if (a->weight != b->weight) {
+            return a->weight > b->weight;
         }
-        return a.order < b.order;
-    });
+        return a->order < b->order;
+    };
+
+    std::vector<const TableEntry*> matches;
+    if (limit <= 3) {
+        // The keyboard hook only needs the first three distinct texts. Keep
+        // that ranked set while scanning, even for a large one-letter prefix.
+        matches.reserve(limit);
+        for (auto it = begin; it != entries_.end() && HasPrefix(it->code, code); ++it) {
+            if (!eligible(*it) ||
+                (matches.size() == limit && !ranks_before(&*it, matches.back()))) {
+                continue;
+            }
+            const auto duplicate =
+                std::find_if(matches.begin(), matches.end(),
+                             [&](const TableEntry* entry) { return entry->text == it->text; });
+            if (duplicate != matches.end()) {
+                if (!ranks_before(&*it, *duplicate)) {
+                    continue;
+                }
+                matches.erase(duplicate);
+            } else if (matches.size() == limit) {
+                matches.pop_back();
+            }
+            matches.insert(std::lower_bound(matches.begin(), matches.end(), &*it, ranks_before),
+                           &*it);
+        }
+    } else {
+        for (auto it = begin; it != entries_.end() && HasPrefix(it->code, code); ++it) {
+            if (eligible(*it)) {
+                matches.push_back(&*it);
+            }
+        }
+        std::stable_sort(matches.begin(), matches.end(), ranks_before);
+    }
 
     std::vector<std::string> output;
     output.reserve(std::min(limit, matches.size()));
-    for (const auto index : matches) {
-        const auto& text = entries_[index].text;
+    for (const auto* entry : matches) {
+        const auto& text = entry->text;
         if (std::find(output.begin(), output.end(), text) == output.end()) {
             output.push_back(text);
             if (output.size() == limit) {

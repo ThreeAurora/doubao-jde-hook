@@ -34,6 +34,7 @@ BridgeSyncDecision PlanBridgeSync(const BridgeSession& session,
     // Rule 1: When Doubao's real composition is empty, never send Esc/Backspace;
     // replay the full target from scratch.
     if (actual.empty()) {
+        decision.reason = BridgeSyncReason::EmptyActual;
         decision.cancel_existing = false;
         decision.letters_to_send.assign(target_letters.data(), target_letters.size());
         decision.needs_raw_display = true;
@@ -43,6 +44,7 @@ BridgeSyncDecision PlanBridgeSync(const BridgeSession& session,
     // Rule 2: New generation (focus switch, commit, cancel, mode toggle) with a
     // non-empty leftover composition -> cancel real composition and replay cleanly.
     if (!session.active || session.generation != generation) {
+        decision.reason = BridgeSyncReason::GenerationChanged;
         decision.cancel_existing = true;
         decision.letters_to_send.assign(target_letters.data(), target_letters.size());
         decision.needs_raw_display = true;
@@ -55,11 +57,13 @@ BridgeSyncDecision PlanBridgeSync(const BridgeSession& session,
     if (actual == session.sent) {
         if (!is_backspace && target_letters.size() >= session.sent.size() &&
             target_letters.substr(0, session.sent.size()) == session.sent) {
+            decision.reason = BridgeSyncReason::Delta;
             decision.cancel_existing = false;
             decision.letters_to_send.assign(target_letters.substr(session.sent.size()));
             decision.needs_raw_display = true;
             return decision;
         }
+        decision.reason = is_backspace ? BridgeSyncReason::Backspace : BridgeSyncReason::TargetChanged;
         decision.cancel_existing = true;
         decision.letters_to_send.assign(target_letters.data(), target_letters.size());
         decision.needs_raw_display = true;
@@ -68,6 +72,7 @@ BridgeSyncDecision PlanBridgeSync(const BridgeSession& session,
 
     // Rule 4: Drift (actual != session.sent) -> never guess old length with N backspaces;
     // cancel real composition via Esc and replay target cleanly.
+    decision.reason = BridgeSyncReason::Drift;
     decision.cancel_existing = true;
     decision.letters_to_send.assign(target_letters.data(), target_letters.size());
     decision.needs_raw_display = true;
