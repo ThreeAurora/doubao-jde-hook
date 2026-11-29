@@ -74,9 +74,8 @@ echo "==> Building Windows x64 DoubaoTableHook.dll via zig c++"
     -luser32 -lkernel32 -limm32 -lole32 -luuid
 
 echo "==> Compiling loader resources"
-RES_OBJ="$BUILD_DIR/loader_payload.res"
-cp src/loader_payload.rc "$BUILD_DIR/"
-"$ZIG_BIN" rc -i src -- "$BUILD_DIR/loader_payload.rc" "$RES_OBJ"
+RES_OBJ="$BUILD_DIR/tray_resources.res"
+"$ZIG_BIN" rc -i "$BUILD_DIR" -i data -- src/tray_resources.rc "$RES_OBJ"
 
 echo "==> Building Windows x64 DoubaoTableHook.exe via zig c++"
 "$ZIG_BIN" c++ -target x86_64-windows-gnu -std=c++17 -Os -s -Wall -Wextra \

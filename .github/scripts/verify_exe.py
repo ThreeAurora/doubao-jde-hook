@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the Windows x64 distribution produced by build.sh."""
+"""Check the single-file Windows x64 distribution."""
 
 import argparse
 from dataclasses import dataclass
@@ -14,6 +14,7 @@ RT_ICON = 3
 RT_RCDATA = 10
 RT_GROUP_ICON = 14
 RT_MANIFEST = 24
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_BIT_DEPTHS = {
     0: (1, 2, 4, 8, 16),
@@ -139,7 +140,6 @@ class PEImage:
         for resource_type, names in entries(0, subdirectories=True):
             resources[resource_type] = by_name = {}
             for name, languages in entries(names, subdirectories=True):
-                require(name not in (102, 104), f"unexpected resource ID {name} (type {resource_type})")
                 by_name[name] = by_language = {}
                 for language, leaf in entries(languages, subdirectories=False):
                     require(isinstance(language, int), "resource language must be a numeric ID")
@@ -280,13 +280,22 @@ def verify_exe(path):
     for manifest in manifests.values():
         verify_manifest(manifest)
 
-    dlls = resources.get(RT_RCDATA, {}).get(101, {})
+    rcdata = resources.get(RT_RCDATA, {})
+    dlls = rcdata.get(101, {})
     require(dlls, "missing embedded DLL in RT_RCDATA ID 101")
     for language, dll in dlls.items():
         try:
             PEImage(dll, dll=True)
         except VerificationError as error:
             raise VerificationError(f"RT_RCDATA ID 101 (language {language:#06x}): {error}") from error
+
+    for resource_id, filename in ((102, "code_table.txt"), (104, "aux1.tsv")):
+        tables = rcdata.get(resource_id, {})
+        require(tables, f"missing embedded {filename} in RT_RCDATA ID {resource_id}")
+        expected = (DATA_DIR / filename).read_bytes()
+        for language, table in tables.items():
+            require(table and table == expected, f"RT_RCDATA ID {resource_id} "
+                    f"(language {language:#06x}) must be nonempty and match data/{filename}")
 
     extra_dlls = sorted(str(entry.relative_to(path.parent)) for entry in path.parent.rglob("*")
                         if entry.name.lower().endswith(".dll")
@@ -305,7 +314,8 @@ def main():
         print(f"FAIL {args.exe}: {error}", file=sys.stderr)
         return 1
     print(f"OK {args.exe}: PE32+ x64 GUI, {icon_count} icon image(s), UAC highestAvailable, "
-          "PE32+ x64 DLL in RCDATA ID 101, no resource IDs 102/104 or loose DLLs")
+          "PE32+ x64 DLL (RCDATA 101), matching code_table.txt (102) and aux1.tsv (104), "
+          "no loose DLLs")
     return 0
 
 

@@ -38,7 +38,7 @@ jobs:
       - name: Run core tests and build Windows x64 EXE
         run: ./build.sh dist/x64
 
-      - name: Verify EXE
+      - name: Verify single-file EXE resources
         run: python3 .github/scripts/verify_exe.py dist/x64/DoubaoTableHook.exe
 
       - name: Generate SHA-256 checksum
