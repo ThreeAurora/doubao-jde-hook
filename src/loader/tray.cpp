@@ -174,11 +174,14 @@ void TrayApp::ShowMenu() {
     AppendMenuW(menu, MF_STRING | (bridge ? MF_CHECKED : 0), kMenuFullPinyinBridge,
                 L"全拼简句模式（豆包需切全拼）");
     AppendMenuW(menu, MF_STRING | (disabled ? MF_CHECKED : 0), kMenuDisable, L"关闭挂接");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (diagnostics_.TraceEnabled() ? MF_CHECKED : 0), kMenuTrace,
-                L"详细诊断（10分钟）");
-    AppendMenuW(menu, MF_STRING, kMenuSnapshot, L"导出诊断快照");
-    AppendMenuW(menu, MF_STRING, kMenuLogs, L"打开日志目录");
+    const bool show_diagnostics = ReadSetting(L"Diagnostics", 0) != 0;
+    if (show_diagnostics) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (diagnostics_.TraceEnabled() ? MF_CHECKED : 0), kMenuTrace,
+                    L"详细诊断（10分钟）");
+        AppendMenuW(menu, MF_STRING, kMenuSnapshot, L"导出诊断快照");
+        AppendMenuW(menu, MF_STRING, kMenuLogs, L"打开日志目录");
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"退出");
 
