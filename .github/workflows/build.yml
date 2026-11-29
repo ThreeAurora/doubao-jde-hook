@@ -1,0 +1,87 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Zig 0.17.0
+        working-directory: ${{ runner.temp }}
+        run: |
+          # URL and SHA-256 from https://ziglang.org/download/index.json
+          archive=zig-x86_64-linux-0.17.0.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" "https://ziglang.org/download/0.17.0/$archive"
+          printf '%s  %s\n' 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026 "$archive" \
+            | sha256sum --check
+          tar -xf "$archive"
+          echo "$PWD/${archive%.tar.xz}" >> "$GITHUB_PATH"
+
+      - name: Run core tests and build Windows x64 EXE
+        run: ./build.sh dist/x64
+
+      - name: Verify EXE
+        run: python3 .github/scripts/verify_exe.py dist/x64/DoubaoTableHook.exe
+
+      - name: Generate SHA-256 checksum
+        working-directory: dist/x64
+        run: sha256sum DoubaoTableHook.exe > SHA256SUMS.txt
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: DoubaoTableHook-windows-x64
+          path: |
+            dist/x64/DoubaoTableHook.exe
+            dist/x64/SHA256SUMS.txt
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows x64 artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: DoubaoTableHook-windows-x64
+          path: dist/x64
+
+      - name: Publish or update GitHub Release
+        working-directory: dist/x64
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          assets=(DoubaoTableHook.exe SHA256SUMS.txt)
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            if [[ "$draft" == true ]]; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --generate-notes
+          fi

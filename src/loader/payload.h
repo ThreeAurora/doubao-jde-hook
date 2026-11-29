@@ -11,9 +11,9 @@ namespace doubao_table::loader {
 
 struct PayloadPaths {
     std::wstring payload_dir;
+    std::wstring data_dir;
     std::wstring dll_path;
     std::wstring table_path;
-    std::wstring aux_path;
     std::wstring scheme_path;
     core::PayloadSource source = core::PayloadSource::Unknown;
     unsigned extracted = 0;
@@ -21,9 +21,8 @@ struct PayloadPaths {
     DWORD error = ERROR_SUCCESS;
 };
 
-// Prefer side-by-side DoubaoTableHook.dll next to the executable; otherwise
-// extract embedded RCDATA resources (101=DLL, 102=code_table.txt, 104=aux1.tsv)
-// to %LOCALAPPDATA%\DoubaoTableHook\<exe_mtime>\.
+// Prefer a side-by-side DLL, or extract resource 101 to the local app data cache.
+// Data stays beside the EXE if it has an external main table or no embedded tables.
 bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, PayloadPaths& out);
 
 }  // namespace doubao_table::loader
