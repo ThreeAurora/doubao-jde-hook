@@ -11,7 +11,8 @@ constexpr int kResourceCodeTable = 102;
 constexpr int kResourceAux = 104;
 
 bool FileExists(const std::wstring& path) {
-    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 bool FileHasSize(const std::wstring& path, ULONGLONG expected) {
@@ -60,17 +61,22 @@ bool ExtractResource(int id, const std::wstring& path, unsigned bit, PayloadPath
 
 bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, PayloadPaths& out) {
     const std::wstring external_dll = app_dir + L"\\DoubaoTableHook.dll";
+    out.data_dir = app_dir;
+    out.table_path = app_dir + L"\\code_table.txt";
+    out.scheme_path = app_dir + L"\\scheme.ini";
     if (FileExists(external_dll)) {
         out.source = core::PayloadSource::SideBySide;
         out.payload_dir = app_dir;
         out.dll_path = external_dll;
-        out.table_path = app_dir + L"\\code_table.txt";
-        out.aux_path = app_dir + L"\\aux1.tsv";
-        out.scheme_path = app_dir + L"\\scheme.ini";
         return true;
     }
 
-    out.source = core::PayloadSource::SingleFile;
+    const bool use_embedded_tables =
+        !FileExists(out.table_path) &&
+        (FindResourceW(nullptr, MAKEINTRESOURCEW(kResourceCodeTable), RT_RCDATA) ||
+         FindResourceW(nullptr, MAKEINTRESOURCEW(kResourceAux), RT_RCDATA));
+    out.source = use_embedded_tables ? core::PayloadSource::SingleFile
+                                     : core::PayloadSource::EmbeddedDll;
     wchar_t local_app_data[MAX_PATH];
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) {
@@ -90,15 +96,22 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, P
 
     out.payload_dir = payload;
     out.dll_path = payload + L"\\DoubaoTableHook.dll";
-    out.table_path = payload + L"\\code_table.txt";
-    out.aux_path = payload + L"\\aux1.tsv";
-    out.scheme_path = FileExists(app_dir + L"\\scheme.ini") ? (app_dir + L"\\scheme.ini")
-                                                            : (payload + L"\\scheme.ini");
+    if (!ExtractResource(kResourceHookDll, out.dll_path, core::PayloadFileMask::kHookDll, out)) {
+        return false;
+    }
+    if (!use_embedded_tables) {
+        return true;
+    }
 
-    return ExtractResource(kResourceHookDll, out.dll_path, core::PayloadFileMask::kHookDll, out) &&
-           ExtractResource(kResourceCodeTable, out.table_path, core::PayloadFileMask::kCodeTable,
+    out.data_dir = payload;
+    out.table_path = payload + L"\\code_table.txt";
+    if (!FileExists(out.scheme_path)) {
+        out.scheme_path = payload + L"\\scheme.ini";
+    }
+    return ExtractResource(kResourceCodeTable, out.table_path, core::PayloadFileMask::kCodeTable,
                            out) &&
-           ExtractResource(kResourceAux, out.aux_path, core::PayloadFileMask::kAuxTable, out);
+           ExtractResource(kResourceAux, payload + L"\\aux1.tsv", core::PayloadFileMask::kAuxTable,
+                           out);
 }
 
 }  // namespace doubao_table::loader

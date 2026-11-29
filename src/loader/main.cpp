@@ -108,9 +108,12 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         return 0;
     }
 
+    loader::PayloadPaths payload;
+    const bool resolved = loader::ResolvePayload(app_dir, exe_path, payload);
     ipc::ControlOwner control;
     DWORD ctrl_err = ERROR_SUCCESS;
-    if (!control.Start(ctrl_err)) {
+    if (!control.Start(resolved ? std::wstring_view(payload.data_dir) : std::wstring_view{},
+                       ctrl_err)) {
         const auto message = L"无法建立挂接共享内存，错误码 " + std::to_wstring(ctrl_err);
         MessageBoxW(nullptr, message.c_str(), L"豆包简单鹤", MB_ICONERROR);
         CloseHandle(tray_mutex);
@@ -139,8 +142,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         return result;
     };
 
-    loader::PayloadPaths payload;
-    const bool resolved = loader::ResolvePayload(app_dir, exe_path, payload);
     EmitDiagEvent(&control, DiagEventId::PayloadResolve,
                   resolved ? DiagLevel::Info : DiagLevel::Error,
                   {DiagCode(payload.source), payload.error, payload.extracted, payload.reused});

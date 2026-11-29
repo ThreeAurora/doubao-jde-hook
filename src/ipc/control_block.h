@@ -19,12 +19,12 @@ namespace doubao_table::ipc {
 
 inline constexpr wchar_t kLoaderMutex[] = L"Local\\DoubaoTableHook.Loader";
 inline constexpr wchar_t kTrayMutex[] = L"Local\\DoubaoTableHook.Tray";
-inline constexpr wchar_t kResetQueueMutex[] = L"Local\\DoubaoTableHook.ResetQueue.v8";
-inline constexpr wchar_t kServiceStateMutex[] = L"Local\\DoubaoTableHook.ServiceState.v8";
-inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control.v8";
+inline constexpr wchar_t kResetQueueMutex[] = L"Local\\DoubaoTableHook.ResetQueue.v9";
+inline constexpr wchar_t kServiceStateMutex[] = L"Local\\DoubaoTableHook.ServiceState.v9";
+inline constexpr wchar_t kControlMapping[] = L"Local\\DoubaoTableHook.Control.v9";
 inline constexpr LONG kProtocolVersion = static_cast<LONG>(core::kIpcProtocolVersion);
 inline constexpr LONG kTraceEnabledEpochBit = 1;
-inline constexpr LONG kControlMagic = 0x38484244;
+inline constexpr LONG kControlMagic = 0x39484244;
 
 inline LONG ReadLong(const volatile LONG& word) {
     return InterlockedCompareExchange(const_cast<volatile LONG*>(&word), 0, 0);
@@ -44,31 +44,31 @@ private:
 };
 
 // Tear-free cross-process fixed-size string slot protected by a seqlock.
-template <std::size_t Capacity>
+template <std::size_t Capacity, typename Char = char>
 struct SeqlockText {
     volatile LONG version;  // odd while writing, even when stable
     volatile LONG length;
-    char data[Capacity];
+    Char data[Capacity];
 
-    void Write(std::string_view text) {
+    void Write(std::basic_string_view<Char> text) {
         const std::size_t clamped = text.size() < (Capacity - 1) ? text.size() : (Capacity - 1);
         InterlockedIncrement(&version);  // becomes odd
         MemoryBarrier();
         if (clamped > 0) {
-            std::memcpy(data, text.data(), clamped);
+            std::memcpy(data, text.data(), clamped * sizeof(Char));
         }
-        data[clamped] = '\0';
+        data[clamped] = Char{};
         InterlockedExchange(&length, static_cast<LONG>(clamped));
         MemoryBarrier();
         InterlockedIncrement(&version);  // becomes even
     }
 
-    std::string Read() const {
+    std::basic_string<Char> Read() const {
         core::IpcReadStatus status;
         return Read(status);
     }
-    std::string Read(core::IpcReadStatus& status, unsigned* attempts = nullptr,
-                     LONG* observed_version = nullptr) const {
+    std::basic_string<Char> Read(core::IpcReadStatus& status, unsigned* attempts = nullptr,
+                                 LONG* observed_version = nullptr) const {
         for (int attempt = 0; attempt < 8; ++attempt) {
             const LONG v1 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
             if (attempts) {
@@ -83,12 +83,12 @@ struct SeqlockText {
             }
             MemoryBarrier();
             const LONG len = InterlockedCompareExchange(const_cast<volatile LONG*>(&length), 0, 0);
-            char copy[Capacity]{};
+            Char copy[Capacity];
             const std::size_t clamped = (len > 0 && static_cast<std::size_t>(len) < Capacity)
                                             ? static_cast<std::size_t>(len)
                                             : 0;
             if (clamped > 0) {
-                std::memcpy(copy, data, clamped);
+                std::memcpy(copy, data, clamped * sizeof(Char));
             }
             MemoryBarrier();
             const LONG v2 = InterlockedCompareExchange(const_cast<volatile LONG*>(&version), 0, 0);
@@ -96,7 +96,7 @@ struct SeqlockText {
                 status = len == 0 ? core::IpcReadStatus::ValidEmpty
                                   : (clamped ? core::IpcReadStatus::Ok
                                              : core::IpcReadStatus::InvalidLength);
-                return std::string(copy, clamped);
+                return std::basic_string<Char>(copy, clamped);
             }
         }
         status = core::IpcReadStatus::BusyExhausted;
@@ -234,6 +234,10 @@ struct ControlBlock {
     // Keep slot ownership across Loader replacement while this mapping survives.
     // Old READY records are released by the new consumer and rejected by session ID.
     core::DiagTransportPool diag_pool;
+
+    // The Loader sets this before publishing the session. Allow room for the
+    // cache subdirectory appended to LOCALAPPDATA.
+    SeqlockText<MAX_PATH + 64, wchar_t> data_dir;
 };
 static_assert(std::is_trivially_copyable_v<ControlBlock>);
 static_assert(offsetof(ControlBlock, insert_enabled) == 4);
@@ -403,6 +407,15 @@ public:
     bool CanPushReset() const noexcept { return reset_mutex_ && IsCurrent(); }
     const IpcViewResult& view_result() const noexcept { return result_; }
     std::uint64_t session_id() const noexcept { return session_; }
+    std::wstring ReadDataDirectory() const {
+        if (IsCurrent()) {
+            auto dir = state_->data_dir.Read();
+            if (IsCurrent()) {
+                return dir;
+            }
+        }
+        return {};
+    }
     std::uint64_t qpc_frequency() const noexcept {
         return state_ ? static_cast<std::uint64_t>(ReadLong64(state_->qpc_frequency)) : 0;
     }
@@ -684,7 +697,7 @@ private:
 // Owner view held exclusively by the Loader process.
 class ControlOwner {
 public:
-    bool Start(DWORD& error_out) {
+    bool Start(std::wstring_view data_dir, DWORD& error_out) {
         error_out = ERROR_SUCCESS;
         ControlIpcSecurity security;
         security_mask_ = (security.mutex() ? core::IpcSecurityMask::kMutex : 0u) |
@@ -736,7 +749,7 @@ public:
             ReleaseMutex(reset_mutex_);
             return false;
         }
-        // A surviving writer may still own a transport slot. Reset the v8 business
+        // A surviving writer may still own a transport slot. Reset the business
         // data, leaving transport ownership untouched until that writer publishes.
         auto* bytes = reinterpret_cast<unsigned char*>(state_);
         constexpr auto first_field = offsetof(ControlBlock, insert_enabled);
@@ -767,6 +780,8 @@ public:
         InterlockedExchange(&state_->insert_enabled, 1);
         InterlockedExchange(&state_->alias_enabled, 1);
         InterlockedExchange(&state_->diag_external_enabled, 1);
+        state_->data_dir = {};
+        state_->data_dir.Write(data_dir);
         InterlockedExchange(&state_->protocol_version, kProtocolVersion);
         ReleaseMutex(service_mutex_);
         ReleaseMutex(reset_mutex_);

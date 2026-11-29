@@ -1365,7 +1365,9 @@ void TestDiagCategoryNames() {
     expect_field(DiagEventId::BridgeSessionReset, 1, BridgeResetReason::CompositionEnded,
                  " reason=composition_ended ");
 
-    EXPECT(FormatDiagManifest({}).find(" protocol=8 ") != std::string::npos);
+    expect_field(DiagEventId::PayloadResolve, 0, PayloadSource::EmbeddedDll,
+                 " source=embedded_dll ");
+    EXPECT(FormatDiagManifest({}).find(" protocol=9 ") != std::string::npos);
 }
 
 void TestDiagHealth() {

@@ -69,10 +69,11 @@ core::AuxTable g_aux;
 core::UnifiedIndex g_unified;
 bool g_unified_checked = false;
 
+std::wstring g_module_dir;
+std::wstring g_data_dir;
 std::filesystem::path g_table_path;
 std::filesystem::path g_aux_path;
 std::filesystem::path g_unified_path;
-std::filesystem::path g_scheme_path;
 
 std::mutex g_native_cache_mutex;
 std::string g_native_cache_code;
@@ -135,9 +136,29 @@ void ReportDictionaries(const ipc::ControlView& view, DictionaryState state, std
           common::QpcElapsedUs(start, common::QueryQpcNow(), view.qpc_frequency()), changes});
 }
 
+void SetDictionaryDirectory(const std::wstring& dir) {
+    g_data_dir = dir;
+    const std::filesystem::path base(dir);
+    g_table_path = base / L"code_table.txt";
+    g_aux_path = base / L"aux1.tsv";
+    g_unified_path = base / L"unified.bin";
+    g_scheme = core::DefaultJdeScheme();
+    core::LoadSchemeOverridesFile(base / L"scheme.ini", g_scheme);
+    g_table = {};
+    g_aux = {};
+    g_unified = {};
+    g_unified_checked = false;
+}
+
 void EnsureDictionariesLoaded(const ipc::ControlView& view) {
     const auto start = common::QueryQpcNow();
     const auto old = ReadDictionaries();
+    const auto dir = view.ReadDataDirectory();
+    const auto& data_dir = dir.empty() ? g_module_dir : dir;
+    const bool directory_changed = !data_dir.empty() && data_dir != g_data_dir;
+    if (directory_changed) {
+        SetDictionaryDirectory(data_dir);
+    }
     const bool table_ok = g_table.ReloadIfChanged(g_table_path);
     const bool aux_ok = g_aux.ReloadIfChanged(g_aux_path);
     namespace mask = core::DictionaryChangeMask;
@@ -165,7 +186,7 @@ void EnsureDictionariesLoaded(const ipc::ControlView& view) {
         changes |= failures | mask::kReloadStatusChanged;
         previous_failures = failures;
     }
-    if (changes) {
+    if (changes || directory_changed) {
         ReportDictionaries(view, now, start, changes);
     }
 }
@@ -549,23 +570,18 @@ DWORD PrepareServiceHook(HMODULE hook_module, const unsigned char* image) {
               common::QpcElapsedUs(start, common::QueryQpcNow(), view.qpc_frequency()),
               ServiceCreationTime()});
     };
-    const std::wstring dir = common::ModuleDirectoryOf(hook_module);
-    if (dir.empty()) {
+    auto module_dir = common::ModuleDirectoryOf(hook_module);
+    const auto dir = view.ReadDataDirectory();
+    if (dir.empty() && module_dir.empty()) {
         report(ServicePrepareStage::ModuleDirectory, ERROR_BAD_PATHNAME,
                target::HookStrategy::Unknown);
         return ERROR_BAD_PATHNAME;
     }
 
-    const std::filesystem::path base(dir);
-    g_table_path = base / L"code_table.txt";
-    g_aux_path = base / L"aux1.tsv";
-    g_unified_path = base / L"unified.bin";
-    g_scheme_path = base / L"scheme.ini";
-
     {
         std::lock_guard<std::mutex> lock(g_dict_mutex);
-        g_scheme = core::DefaultJdeScheme();
-        core::LoadSchemeOverridesFile(g_scheme_path, g_scheme);
+        g_module_dir = std::move(module_dir);
+        SetDictionaryDirectory(dir.empty() ? g_module_dir : dir);
         g_aux.Load(g_aux_path);
         g_table.Load(g_table_path);
         ReportDictionaries(view, ReadDictionaries(), start, 0);

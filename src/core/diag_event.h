@@ -445,6 +445,7 @@ enum class PayloadSource : std::uint8_t {
     Unknown,
     SideBySide,
     SingleFile,
+    EmbeddedDll,
     Count,
 };
 
@@ -455,7 +456,7 @@ enum class HookStrategy : int {
     Count,
 };
 
-inline constexpr std::uint32_t kIpcProtocolVersion = 8;
+inline constexpr std::uint32_t kIpcProtocolVersion = 9;
 
 constexpr std::uint32_t DiagRoleBit(DiagRole role) noexcept {
     return 1u << static_cast<unsigned>(role);

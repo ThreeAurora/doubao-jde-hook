@@ -103,10 +103,13 @@ std::once_flag g_scheme_once;
 core::Scheme g_scheme = core::DefaultJdeScheme();
 core::AliasEngine g_aliases;
 
-void EnsureSchemeLoaded() {
-    std::call_once(g_scheme_once, [] {
+void EnsureSchemeLoaded(const ipc::ControlView& control) {
+    std::call_once(g_scheme_once, [&control] {
         g_scheme = core::DefaultJdeScheme();
-        const std::wstring dir = common::ModuleDirectoryOf(g_self_module);
+        auto dir = control.ReadDataDirectory();
+        if (dir.empty()) {
+            dir = common::ModuleDirectoryOf(g_self_module);
+        }
         if (!dir.empty()) {
             core::LoadSchemeOverridesFile(std::filesystem::path(dir) / L"scheme.ini", g_scheme);
         }
@@ -440,7 +443,7 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                               (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
 
         if ((IsLetterKey(key) && !shift && !caps && !ctrl_alt) || key == VK_BACK) {
-            EnsureSchemeLoaded();
+            EnsureSchemeLoaded(control);
             const auto snapshot = control.ReadRawSnapshot();
             const auto& raw = snapshot.text;
             const auto status = snapshot.status;

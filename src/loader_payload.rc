@@ -1,0 +1,2 @@
+#include "loader_icon.rc"
+101 RCDATA "DoubaoTableHook.dll"
