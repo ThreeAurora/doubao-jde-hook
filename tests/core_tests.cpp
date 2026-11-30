@@ -491,29 +491,27 @@ void TestRawKeyState() {
     EXPECT(keys.Apply(raw, {RawKey::Letter, true, 'i'}, true, false).previous_letter == 'n');
     EXPECT(raw.ActiveKeys() == "ni");
 
-    const auto literal = keys.Apply(raw, shift_down, true, true);
-    EXPECT(literal.effect == RawKeyEffect::FlushLiteral);
-    EXPECT(literal.literal == "ni");
-    EXPECT(raw.ActiveKeys().empty());
+    keys.Apply(raw, shift_down, true, true);
+    EXPECT(raw.ActiveKeys() == "ni");  // Shift 不再注入 Esc / 不清组码
     keys.Apply(raw, upper_a, true, false);
     keys.Apply(raw, shift_up, true, false);
     EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
-    EXPECT(keys.Apply(raw, shift_down, true, false).effect == RawKeyEffect::Changed);
-    EXPECT(raw.ActiveKeys().empty());
+    EXPECT(keys.Apply(raw, shift_down, true, false).effect == RawKeyEffect::None);  // 不清
+    EXPECT(raw.ActiveKeys() == "b");
 
     // CapsLock autorepeat is one toggle; releasing and pressing again restores raw input.
     keys.Apply(raw, caps_down, true, false);
     keys.Apply(raw, caps_down, true, false);
     keys.Apply(raw, caps_up, true, false);
-    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::None);
+    EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Changed);  // 大写态仍清组码
     EXPECT(raw.ActiveKeys().empty());
     keys.Apply(raw, caps_down, true, false);
     EXPECT(keys.Apply(raw, lower_b, true, false).effect == RawKeyEffect::Appended);
-    EXPECT(keys.Apply(raw, caps_down, true, false).effect == RawKeyEffect::None);
+    EXPECT(keys.Apply(raw, caps_down, true, false).effect == RawKeyEffect::None);  // CapsLock 不再清组码
     EXPECT(raw.ActiveKeys() == "b");
     keys.Apply(raw, caps_up, true, false);
-    EXPECT(keys.Apply(raw, caps_down, true, false).effect == RawKeyEffect::Changed);
-    EXPECT(raw.ActiveKeys().empty());
+    EXPECT(keys.Apply(raw, caps_down, true, false).effect == RawKeyEffect::None);  // CapsLock 不再清组码
+    EXPECT(raw.ActiveKeys() == "b");
     keys.Apply(raw, caps_up, true, false);
     keys.Apply(raw, caps_down, false, false);
     keys.Apply(raw, caps_up, false, false);

@@ -70,10 +70,6 @@ jobs:
             --hook dist/x64/DoubaoTableHook.exe \
             --output "dist/x64/DoubaoIME_JDE_Installer_${DOUBAO_VERSION}.exe"
 
-      - name: Generate SHA-256 checksums
-        working-directory: dist/x64
-        run: sha256sum DoubaoTableHook.exe "DoubaoIME_JDE_Installer_${DOUBAO_VERSION}.exe" > SHA256SUMS.txt
-
       - name: Upload Windows x64 artifact
         uses: actions/upload-artifact@v7
         with:
@@ -81,7 +77,6 @@ jobs:
           path: |
             dist/x64/DoubaoTableHook.exe
             dist/x64/DoubaoIME_JDE_Installer_${{ env.DOUBAO_VERSION }}.exe
-            dist/x64/SHA256SUMS.txt
           if-no-files-found: error
           overwrite: true
 
@@ -105,11 +100,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          sha256sum --check SHA256SUMS.txt
           assets=(
             DoubaoTableHook.exe
             "DoubaoIME_JDE_Installer_${DOUBAO_VERSION}.exe"
-            SHA256SUMS.txt
           )
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber

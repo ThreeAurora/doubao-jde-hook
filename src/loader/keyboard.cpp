@@ -204,6 +204,7 @@ core::RawKey ClassifyKey(DWORD key) {
         case VK_RWIN:
         case VK_OEM_PLUS:
         case VK_OEM_1:
+        case VK_OEM_3:
         case VK_OEM_7:
             return RawKey::Other;
         default:
