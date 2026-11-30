@@ -836,15 +836,15 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
         // Candidate callbacks use the four-code cache when available. Publish
         // the next physical key immediately, without waiting for the service.
         const std::size_t len = raw_buffer_.ActiveLength();
+        // 飞键（音节级双拼别名映射，qo->qx 等）：必须在此处把第二键换成映射键，
+        // 豆包原生候选才会按映射音生成。只在中文态且豆包确实为上一前缀建过候选
+        // （DoubaoVerifiedRaw）时改键；英文/非组码态保持原键，避免 x+o 变成 xq。
+        // 快速连打时候选痕迹可能来不及建立，此时宁可不映射也绝不误改键。
         const bool bridge_active = control_ && control_->FullPinyinBridge();
         char mapped = letter;
-        // Restore the v6.1 MappedAliasKey behavior: an even-length raw code
-        // remaps its last pair immediately. The v7.1 rewrite added
-        // composition/verification/Chinese-mode gates here; in the
-        // global-hook loader those often stay false, so xoxi never became
-        // xqxi. The old client hook did not depend on any of them.
         if (!bridge_active && scheme_.alias_remap_input_keys && !aliases_.empty() &&
-            len <= aliases_.max_len() && (len % 2) == 0 && result.previous_letter) {
+            len <= aliases_.max_len() && (len % 2) == 0 && result.previous_letter &&
+            chinese_input_ && (active_composition || DoubaoVerifiedRaw())) {
             const char candidate = aliases_.MapPairSecond(result.previous_letter, letter);
             if (candidate != letter) {
                 mapped = candidate;

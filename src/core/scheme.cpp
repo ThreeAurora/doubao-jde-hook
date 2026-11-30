@@ -77,7 +77,9 @@ Scheme DefaultJdeScheme() {
         {'c', 'l', 's'},
         {'z', 'l', 's'},
     };
-    s.alias_min_len = 4;
+    // 飞键是音节级的：声母键 + 韵母键两键就要能改写，所以下限必须是 2。
+    // 之前是 4，导致 qo/xo/cl/zl 这类两键组合永远不进别名展开，只剩四码词生效。
+    s.alias_min_len = 2;
     s.alias_max_len = 8;
     s.alias_exclude_abbreviated = true;
     s.alias_remap_input_keys = true;
