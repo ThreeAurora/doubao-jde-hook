@@ -17,8 +17,8 @@
 
 - **简单鹤候选置顶**：从第 1 码开始参与，含单字、词和辅助码，固定排在豆包原生候选前面。
 - **保留豆包原生候选**：不删豆包已有的词，原生部分仍按豆包逻辑动态排序、调频和上下文联想。
-- **码表热重载**：修改同目录的 `code_table.txt` / `aux1.tsv` 后自动重载，无需重启或重新编译。
-- **声明式方案配置（`scheme.ini`）**：默认内置简单鹤方案，也可在运行目录放置 `scheme.ini` 覆盖别名、辅助码、占位符、码长限制或切换 `preset = generic` 挂载五笔/郑码等通用码表。
+- **码表热重载**：使用外部码表时，修改 `code_table.txt` 或 `aux1.tsv` 后自动重载，无需重启或重新编译。
+- **声明式方案配置（`scheme.ini`）**：默认内置简单鹤方案，也可在外部码表旁放置 `scheme.ini` 覆盖别名、辅助码、占位符、码长限制或切换 `preset = generic` 挂载五笔/郑码等通用码表。
 - **① 替换规则**：只有四码、且不是 `ofyu` 时，首位 `①` 才用豆包首选替换；1～3 码和 `ofyu` 的 `①` 不动。豆包没候选时保留 `①`。
 - **5 码辅助码**：只对「2 字词完整双拼 4 码 + 1 码辅助码」生效（如 `uiuic → 试试`），同时筛码表、可选 `unified.bin` 和豆包原生四码候选池。
 
@@ -93,8 +93,9 @@ Loader 将常驻事件写入 `%LOCALAPPDATA%\DoubaoTableHook\Logs\<UTC>-<session
 
 ```text
 doubao-jde-hook/
-├── build.sh                     # Zig 交叉编译线（跑本机单测 + 编译 Win x64 DLL/GUI EXE）
+├── build.sh                     # Zig 交叉编译线（跑本机单测 + 打包 Win x64 EXE）
 ├── build.ps1                    # Windows MinGW 单文件打包线（内嵌 DLL/码表/辅助码表）
+├── data/                        # 两条构建线共用的码表与辅助码表
 ├── src/
 │   ├── common/                  # UTF-8 工具、Win32 转换、统一日志
 │   ├── core/                    # 纯标准 C++17 核心（零 Win32 依赖，可跨平台单测）
@@ -109,20 +110,23 @@ doubao-jde-hook/
 │   │   ├── reset_queue.h        # 命名互斥保护的外部重置队列（含同目标合并与遗弃恢复）
 │   │   ├── diag_*               # 诊断事件、固定槽池、格式化和健康判定
 │   │   └── pipeline.*           # 候选翻译与过滤管线
-│   ├── ipc/control_block.h      # 共享内存控制块（v8，含业务状态和诊断传输槽池）
+│   ├── ipc/control_block.h      # 共享内存控制块（v9，含数据目录、业务状态和诊断传输槽池）
 │   ├── target/                  # 豆包版本 Profile 表、补丁校验与 x64 Trampoline 重定位
 │   ├── service/                 # ImeService.exe 服务端 Hook
 │   ├── client/                  # 前台进程 DLL（TSF 组码探测、GetComp 回显、全拼桥接）
 │   ├── loader/                  # 主控 EXE（提权、资源释放、注入守护、键盘状态机、托盘、配置）
 │   │   ├── diag_collector.*     # 独立消息泵监测、内存记录和快照冻结
 │   │   └── diag_writer.*        # 日志轮转、配额和快照落盘
-│   ├── loader_icon.rc           # Zig 线图标与 UAC 清单资源
-│   └── tray_resources.rc        # MinGW 单文件打包资源脚本
+│   └── tray_resources.rc        # 两条构建线共用的单文件资源脚本
 └── tests/
     └── core_tests.cpp           # 纯 C++ 核心单元测试
 ```
 
 ## 构建（双线并行）
+
+`build.sh`、`build.ps1` 和 GitHub Actions 都产出 Windows x64 单文件 `DoubaoTableHook.exe`，内嵌 `DoubaoTableHook.dll`、`data/code_table.txt`、`data/aux1.tsv`、图标和 UAC 清单。在装有受支持豆包输入法的 Windows 上，只需双击 EXE。Loader 会将内嵌 DLL 和两张码表释放到 `%LOCALAPPDATA%\DoubaoTableHook\<tag>\`。
+
+自定义时，把 `code_table.txt` 放在 EXE 同目录。Loader 会优先用外部码表，服务端也会从同目录读取 `aux1.tsv`、`scheme.ini` 和可选的 `unified.bin`。调试时可在 EXE 同目录放置同版本的 `DoubaoTableHook.dll`，Loader 会优先加载它，并从该目录读取数据文件。
 
 ### 方式 1：Zig 跨平台构建（Linux / Windows 均可，推荐开发与测试）
 
@@ -132,17 +136,25 @@ doubao-jde-hook/
 ./build.sh
 ```
 
-脚本会先编译并运行本机核心单元测试，再交叉编译输出 `dist/x64/DoubaoTableHook.dll` 和 `dist/x64/DoubaoTableHook.exe`。
+脚本先编译并运行本机核心单元测试，再交叉编译生成 `dist/x64/DoubaoTableHook.exe`。
 
-> 注意：`build.sh` 产出的是 **side-by-side** 轻量包（不内嵌外部码表数据），运行时请将 `DoubaoTableHook.exe`、`DoubaoTableHook.dll`、`code_table.txt`、`aux1.tsv`（以及可选的 `scheme.ini`）放在同一目录。
-
-### 方式 2：Windows MinGW 单文件打包（保留原脚本）
+### 方式 2：Windows MinGW 单文件打包
 
 ```powershell
 pwsh -NoProfile -File build.ps1
 ```
 
-需要 MinGW-w64（可用 `CXX` 和 `WINDRES` 指定工具）和本仓库 `dist/x64-selfheal/` 下的 `code_table.txt` 与 `aux1.tsv`。脚本在 `dist/x64-guarded/` 生成内嵌 DLL 和码表的 EXE。单文件运行时，将 EXE 单独复制到目标目录。
+需要 MinGW-w64（可用 `CXX` 和 `WINDRES` 指定工具）。脚本优先使用仓库 `data/` 下的码表，缺失时从 `dist/x64-selfheal/` 读取对应文件，生成 `dist/x64-guarded/DoubaoTableHook.exe`。
+
+### GitHub Actions 自动构建与发布
+
+推送到 `main`、向 `main` 提交 PR 或在 Actions 中手动触发，会使用 Zig `0.17.0` 运行核心单测、构建并校验 Windows x64 EXE。构建成功后，可从该次运行的 `DoubaoTableHook-windows-x64` artifact 下载 `DoubaoTableHook.exe` 和 `SHA256SUMS.txt`。推送 `v*` 标签时，流水线也会将这两个文件附到对应的 GitHub Release。
+
+本地执行 `./build.sh dist/x64` 后，可用 Python 3 校验 GUI EXE 和内嵌 DLL 的 PE32+ x64 格式、图标、UAC `highestAvailable` 清单以及输出目录中是否有独立 DLL。校验还会逐字节比较内嵌的两张码表与仓库 `data/` 下的原文件。
+
+```bash
+python3 .github/scripts/verify_exe.py dist/x64/DoubaoTableHook.exe
+```
 
 ## 已知边界
 

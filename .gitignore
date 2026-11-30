@@ -14,6 +14,7 @@ analysis/*.png
 
 # 历史档案、旧分发包与过程脚本：只留在本机，不进仓库
 scripts/
+!/.github/scripts/
 release/
 外挂/
 backup/

@@ -57,32 +57,36 @@ LOADER_SRCS=(
 )
 
 mkdir -p "$OUT_DIR"
+BUILD_DIR="$(mktemp -d "$OUT_DIR/.build.XXXXXX")"
+trap 'rm -rf -- "$BUILD_DIR"' EXIT
 
 echo "==> Running host core unit tests"
-TEST_BIN="$OUT_DIR/core_tests"
+TEST_BIN="$BUILD_DIR/core_tests"
 "$ZIG_BIN" c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -Isrc \
     "${CORE_SRCS[@]}" "${DIAG_CORE_SRCS[@]}" src/core/key_state.cpp tests/core_tests.cpp -o "$TEST_BIN"
 "$TEST_BIN"
-rm -f "$TEST_BIN"
 
 echo "==> Building Windows x64 DoubaoTableHook.dll via zig c++"
 "$ZIG_BIN" c++ -target x86_64-windows-gnu -std=c++17 -Os -s -Wall -Wextra \
     -DUNICODE -D_UNICODE -Isrc -shared \
     "${DLL_SRCS[@]}" \
-    -o "$OUT_DIR/DoubaoTableHook.dll" \
+    -o "$BUILD_DIR/DoubaoTableHook.dll" \
     -luser32 -lkernel32 -limm32 -lole32 -luuid
 
 echo "==> Compiling loader resources"
-RES_OBJ="$OUT_DIR/loader_icon.res"
-"$ZIG_BIN" rc src/loader_icon.rc "$RES_OBJ"
+RES_OBJ="$BUILD_DIR/tray_resources.res"
+"$ZIG_BIN" rc -i "$BUILD_DIR" -i data -- src/tray_resources.rc "$RES_OBJ"
 
 echo "==> Building Windows x64 DoubaoTableHook.exe via zig c++"
 "$ZIG_BIN" c++ -target x86_64-windows-gnu -std=c++17 -Os -s -Wall -Wextra \
     -DUNICODE -D_UNICODE -Isrc \
     "${LOADER_SRCS[@]}" "$RES_OBJ" \
-    -o "$OUT_DIR/DoubaoTableHook.exe" \
+    -o "$BUILD_DIR/DoubaoTableHook.exe" \
     -Wl,--subsystem,windows -luser32 -lkernel32 -lshell32 -ladvapi32 -limm32
-rm -f "$RES_OBJ"
+
+mv -f -- "$BUILD_DIR/DoubaoTableHook.exe" "$OUT_DIR/"
+# Remove the DLL and its import library left by older Zig builds.
+rm -f -- "$OUT_DIR/DoubaoTableHook.dll" "$OUT_DIR/scheme.lib"
 
 echo "==> Build outputs in $OUT_DIR:"
-ls -lh "$OUT_DIR/DoubaoTableHook.dll" "$OUT_DIR/DoubaoTableHook.exe"
+ls -lh "$OUT_DIR/DoubaoTableHook.exe"

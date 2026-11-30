@@ -666,6 +666,7 @@ std::string FormatValue(Value kind, std::uint64_t value) {
                 "unknown",
                 "side_by_side",
                 "single_file",
+                "embedded_dll",
             };
             static_assert(std::size(names) == static_cast<std::size_t>(PayloadSource::Count));
             return Name(names, value);
