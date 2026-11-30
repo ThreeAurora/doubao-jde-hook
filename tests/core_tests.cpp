@@ -69,9 +69,10 @@ void TestAliasEngine() {
     EXPECT(alias.MapPairSecond('z', 'l') == 's');
     EXPECT(alias.MapPairSecond('a', 'b') == 'b');
 
-    // Length < 4: unchanged
-    EXPECT(alias.MapFullCode("xo") == "xo");
-    EXPECT(alias.MapFullCode("cl") == "cl");
+    // Length 2: syllable-level pairs are remapped too (alias_min_len == 2)
+    EXPECT(alias.MapFullCode("xo") == "xq");
+    EXPECT(alias.MapFullCode("cl") == "cs");
+    EXPECT(alias.MapFullCode("qo") == "qx");
     // Length 4: pairs 0-1, 2-3
     EXPECT(alias.MapFullCode("bkxo") == "bkxq");
     EXPECT(alias.MapFullCode("cluh") == "csuh");
