@@ -21,8 +21,9 @@ struct PayloadPaths {
     DWORD error = ERROR_SUCCESS;
 };
 
-// Prefer a side-by-side DLL, or extract resource 101 to the local app data cache.
-// Data stays beside the EXE if it has an external main table or no embedded tables.
+// A build that embeds resource 102 is self-contained: always extract resources
+// 101/102/104 to the local app data cache and ignore any data files beside the
+// EXE. Only DLL-only development builds may use side-by-side/external data.
 bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, PayloadPaths& out);
 
 }  // namespace doubao_table::loader
