@@ -148,13 +148,19 @@ pwsh -NoProfile -File build.ps1
 
 ### GitHub Actions 自动构建与发布
 
-推送到 `main`、向 `main` 提交 PR 或在 Actions 中手动触发，会使用 Zig `0.17.0` 运行核心单测、构建并校验 Windows x64 EXE。构建成功后，可从该次运行的 `DoubaoTableHook-windows-x64` artifact 下载 `DoubaoTableHook.exe` 和 `SHA256SUMS.txt`。推送 `v*` 标签时，流水线也会将这两个文件附到对应的 GitHub Release。
+推送到 `main`、向 `main` 提交 PR 或在 Actions 中手动触发，会使用 Zig `0.17.0` 运行核心单测、构建并校验独立版 `DoubaoTableHook.exe`，同时自动下载并校验对应版本的官方豆包输入法安装包（当前为 `v1.1.1.12`），原位嵌入 `DoubaoTableHook.exe` 生成一体化整合安装包 `DoubaoIME_JDE_Installer_1.1.1.12.exe`。构建成功后，可从该次运行的 `DoubaoTableHook-windows-x64` artifact 下载 `DoubaoTableHook.exe`、`DoubaoIME_JDE_Installer_1.1.1.12.exe` 和 `SHA256SUMS.txt`。推送 `v*` 标签时，流水线也会将这三个文件附到对应的 GitHub Release。
 
-本地执行 `./build.sh dist/x64` 后，可用 Python 3 校验 GUI EXE 和内嵌 DLL 的 PE32+ x64 格式、图标、UAC `highestAvailable` 清单以及输出目录中是否有独立 DLL。校验还会逐字节比较内嵌的两张码表与仓库 `data/` 下的原文件。
+本地执行 `./build.sh dist/x64` 后，可用 Python 3 校验独立版 GUI EXE，并（若本地已有对应版本原版安装包）原位打包整合安装包：
 
 ```bash
 python3 .github/scripts/verify_exe.py dist/x64/DoubaoTableHook.exe
+python3 .github/scripts/embed_installer.py \
+  --base DoubaoIME_Installer_1.1.1.12_release.exe \
+  --hook dist/x64/DoubaoTableHook.exe \
+  --output dist/x64/DoubaoIME_JDE_Installer_1.1.1.12.exe
 ```
+
+整合安装包保留原版 Inno Setup 6.7.0 界面与安装流程，安装完成后自动释放并启动 `{app}\DoubaoTableHook.exe --autostart`（建立最高权限开机自启计划任务），卸载豆包输入法时自动执行 `--uninstall` 优雅退出托盘并清理计划任务。
 
 ## 已知边界
 

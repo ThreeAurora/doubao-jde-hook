@@ -49,12 +49,12 @@ bool IsAutoStartEnabled() {
 }
 
 void SetAutoStart(const std::wstring& exe_path, bool enabled) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        RegDeleteValueW(key, kRunValue);
+        RegCloseKey(key);
+    }
     if (enabled) {
-        HKEY key = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
-            RegDeleteValueW(key, kRunValue);
-            RegCloseKey(key);
-        }
         const std::wstring quoted = L"\"" + exe_path + L"\"";
         RunSchTasks(L"/create /tn \"DoubaoTableHook\" /tr " + quoted +
                     L" /sc ONLOGON /rl HIGHEST /f");

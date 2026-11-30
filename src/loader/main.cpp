@@ -14,10 +14,62 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 
 namespace {
+
+struct LaunchOptions {
+    bool enable_autostart = false;
+    bool uninstall = false;
+};
+
+LaunchOptions ParseLaunchOptions() {
+    LaunchOptions options;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        return options;
+    }
+    for (int i = 1; i < argc; ++i) {
+        if (_wcsicmp(argv[i], L"--autostart") == 0) {
+            options.enable_autostart = true;
+        } else if (_wcsicmp(argv[i], L"--uninstall") == 0) {
+            options.uninstall = true;
+        }
+    }
+    LocalFree(argv);
+    return options;
+}
+
+std::wstring FormatElevationArgs(const LaunchOptions& options) {
+    if (options.uninstall) {
+        return L"--uninstall";
+    }
+    if (options.enable_autostart) {
+        return L"--autostart";
+    }
+    return {};
+}
+
+void CloseRunningTrayGracefully() {
+    HWND tray_window = FindWindowExW(HWND_MESSAGE, nullptr, L"DoubaoTableTrayWindow", nullptr);
+    if (!tray_window) {
+        return;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(tray_window, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId()) {
+        return;
+    }
+    HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    PostMessageW(tray_window, WM_CLOSE, 0, 0);
+    if (proc) {
+        WaitForSingleObject(proc, 3000);
+        CloseHandle(proc);
+    }
+}
 
 std::wstring ExecutablePath() {
     wchar_t path[MAX_PATH];
@@ -82,14 +134,24 @@ DWORD ReadOsBuild() {
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     using namespace doubao_table;
 
+    const LaunchOptions options = ParseLaunchOptions();
     const std::wstring exe_path = ExecutablePath();
     if (exe_path.empty()) {
         return 1;
     }
     if (!IsAdministrator()) {
-        const HINSTANCE res =
-            ShellExecuteW(nullptr, L"runas", exe_path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        const std::wstring elevate_args = FormatElevationArgs(options);
+        const HINSTANCE res = ShellExecuteW(
+            nullptr, L"runas", exe_path.c_str(),
+            elevate_args.empty() ? nullptr : elevate_args.c_str(), nullptr, SW_SHOWNORMAL);
         return reinterpret_cast<std::intptr_t>(res) > 32 ? 0 : 1;
+    }
+
+    if (options.uninstall) {
+        CloseRunningTrayGracefully();
+        loader::ServiceManager::TerminateStaleLoaders();
+        loader::SetAutoStart(exe_path, false);
+        return 0;
     }
 
     const std::wstring app_dir = common::ModuleDirectoryOf(nullptr);
@@ -106,6 +168,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(tray_mutex);
         return 0;
+    }
+
+    if (options.enable_autostart) {
+        loader::SetAutoStart(exe_path, true);
     }
 
     loader::PayloadPaths payload;
