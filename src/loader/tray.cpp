@@ -15,9 +15,6 @@ constexpr UINT kMenuSingleChar = 1002;
 constexpr UINT kMenuFullPinyinBridge = 1005;
 constexpr UINT kMenuDisable = 1003;
 constexpr UINT kMenuExit = 1004;
-constexpr UINT kMenuTrace = 1006;
-constexpr UINT kMenuSnapshot = 1007;
-constexpr UINT kMenuLogs = 1008;
 using common::DiagCode;
 using common::EmitDiagEvent;
 using core::DiagEventId;
@@ -174,14 +171,6 @@ void TrayApp::ShowMenu() {
     AppendMenuW(menu, MF_STRING | (bridge ? MF_CHECKED : 0), kMenuFullPinyinBridge,
                 L"全拼简句模式（豆包需切全拼）");
     AppendMenuW(menu, MF_STRING | (disabled ? MF_CHECKED : 0), kMenuDisable, L"关闭挂接");
-    const bool show_diagnostics = ReadSetting(L"DeveloperMode", 0) != 0;
-    if (show_diagnostics) {
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (diagnostics_.TraceEnabled() ? MF_CHECKED : 0), kMenuTrace,
-                    L"详细诊断（10分钟）");
-        AppendMenuW(menu, MF_STRING, kMenuSnapshot, L"导出诊断快照");
-        AppendMenuW(menu, MF_STRING, kMenuLogs, L"打开日志目录");
-    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"退出");
 
@@ -216,29 +205,6 @@ void TrayApp::ShowMenu() {
             control_->SetInsertEnabled(!disabled);
             WriteSetting(L"Disabled", disabled ? 1 : 0);
             break;
-        case kMenuTrace:
-            diagnostics_.ToggleTrace();
-            break;
-        case kMenuSnapshot:
-            diagnostics_.RequestSnapshot();
-            break;
-        case kMenuLogs: {
-            const auto path = diagnostics_.Directory();
-            if (path.empty()) {
-                const auto message = L"当前会话日志目录尚不可用，错误码 " +
-                                     std::to_wstring(diagnostics_.LastWriteError());
-                MessageBoxW(window_, message.c_str(), L"豆包简单鹤", MB_ICONWARNING);
-            } else {
-                const auto result = reinterpret_cast<INT_PTR>(
-                    ShellExecuteW(window_, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-                if (result <= 32) {
-                    EmitDiagEvent(
-                        control_, DiagEventId::LoaderOperation, DiagLevel::Warn,
-                        {DiagCode(LoaderOperationKind::OpenLogDirectory), false, DiagCode(result)});
-                }
-            }
-            break;
-        }
         case kMenuExit:
             control_->SetInsertEnabled(false);
             PostQuitMessage(0);
