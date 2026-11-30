@@ -121,7 +121,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     }
 
     loader::DiagCollector diagnostics(control);
-    const bool diagnostics_enabled = loader::ReadSetting(L"Diagnostics", 0) != 0;
+    // Single developer switch for the diagnostic tray entries and on-disk logs.
+    // Public builds ship without this registry value, so diagnostics stay off.
+    const bool diagnostics_enabled = loader::ReadSetting(L"DeveloperMode", 0) != 0;
     const bool diag_started = diagnostics_enabled && diagnostics.Start(app_dir);
     common::FlushLoaderDiagnostics(control);
     EmitDiagEvent(&control, DiagEventId::IpcOwnerStart, DiagLevel::Info,

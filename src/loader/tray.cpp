@@ -174,7 +174,7 @@ void TrayApp::ShowMenu() {
     AppendMenuW(menu, MF_STRING | (bridge ? MF_CHECKED : 0), kMenuFullPinyinBridge,
                 L"全拼简句模式（豆包需切全拼）");
     AppendMenuW(menu, MF_STRING | (disabled ? MF_CHECKED : 0), kMenuDisable, L"关闭挂接");
-    const bool show_diagnostics = ReadSetting(L"Diagnostics", 0) != 0;
+    const bool show_diagnostics = ReadSetting(L"DeveloperMode", 0) != 0;
     if (show_diagnostics) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (diagnostics_.TraceEnabled() ? MF_CHECKED : 0), kMenuTrace,
