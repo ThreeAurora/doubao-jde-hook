@@ -21,9 +21,9 @@ struct PayloadPaths {
     DWORD error = ERROR_SUCCESS;
 };
 
-// A build that embeds resource 102 is self-contained: always extract resources
-// 101/102/104 to the local app data cache and ignore any data files beside the
-// EXE. Only DLL-only development builds may use side-by-side/external data.
+// Every build is self-contained: resources 101/102/104 must all be present in
+// the EXE. A missing resource is a build error; the loader never reads data
+// files from beside the EXE.
 bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, PayloadPaths& out);
 
 }  // namespace doubao_table::loader

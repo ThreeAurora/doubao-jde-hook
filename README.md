@@ -126,7 +126,7 @@ doubao-jde-hook/
 
 `build.sh`、`build.ps1` 和 GitHub Actions 都产出 Windows x64 单文件 `DoubaoTableHook.exe`，内嵌 `DoubaoTableHook.dll`、`data/code_table.txt`、`data/aux1.tsv`、图标和 UAC 清单。在装有受支持豆包输入法的 Windows 上，只需双击 EXE。Loader 会将内嵌 DLL 和两张码表释放到 `%LOCALAPPDATA%\DoubaoTableHook\<tag>\`。
 
-单文件发布版始终使用 EXE 内嵌的 `code_table.txt` 和 `aux1.tsv`，Loader 会把它们释放到 `%LOCALAPPDATA%\DoubaoTableHook\<tag>\` 后加载。EXE 同目录残留的旧 `code_table.txt`、`aux1.tsv` 或 `scheme.ini` 会被忽略，不会覆盖内嵌表。只有不带内嵌码表的分离 DLL 开发构建，才会读取 EXE 同目录的数据文件。
+单文件发布版始终使用 EXE 内嵌的 `code_table.txt` 和 `aux1.tsv`，Loader 会把它们释放到 `%LOCALAPPDATA%\DoubaoTableHook\<tag>\` 后加载。所有构建都必须内嵌资源 101/102/104；缺少任何一个都视为构建错误，不会回退去读 EXE 同目录的旧 `code_table.txt`、`aux1.tsv` 或 `scheme.ini`。
 
 ### 方式 1：Zig 跨平台构建（Linux / Windows 均可，推荐开发与测试）
 

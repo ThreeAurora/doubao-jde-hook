@@ -10,11 +10,6 @@ constexpr int kResourceHookDll = 101;
 constexpr int kResourceCodeTable = 102;
 constexpr int kResourceAux = 104;
 
-bool FileExists(const std::wstring& path) {
-    const DWORD attrs = GetFileAttributesW(path.c_str());
-    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 bool FileHasSize(const std::wstring& path, ULONGLONG expected) {
     WIN32_FILE_ATTRIBUTE_DATA attrs{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attrs)) {
@@ -59,28 +54,17 @@ bool ExtractResource(int id, const std::wstring& path, unsigned bit, PayloadPath
 
 }  // namespace
 
-bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, PayloadPaths& out) {
-    const std::wstring external_dll = app_dir + L"\\DoubaoTableHook.dll";
-    // A build that embeds its code table is self-contained. It must never read
-    // code_table.txt / aux1.tsv / scheme.ini beside the EXE: an old copy left
-    // there by an earlier release used to shadow the embedded tables and
-    // silently disable auxiliary codes.
-    const bool self_contained = FindResourceW(nullptr, MAKEINTRESOURCEW(kResourceCodeTable),
-                                              RT_RCDATA) != nullptr;
-    if (!self_contained) {
-        out.data_dir = app_dir;
-        out.table_path = app_dir + L"\\code_table.txt";
-        out.scheme_path = app_dir + L"\\scheme.ini";
-        if (FileExists(external_dll)) {
-            out.source = core::PayloadSource::SideBySide;
-            out.payload_dir = app_dir;
-            out.dll_path = external_dll;
-            return true;
-        }
+bool ResolvePayload(const std::wstring&, const std::wstring& exe_path, PayloadPaths& out) {
+    out.source = core::PayloadSource::SingleFile;
+    // Every supported build is self-contained. Resources 101/102/104 are part
+    // of the EXE, and a missing one is a build error, never a reason to read
+    // code_table.txt / aux1.tsv / scheme.ini from beside the EXE.
+    if (!FindResourceW(nullptr, MAKEINTRESOURCEW(kResourceHookDll), RT_RCDATA) ||
+        !FindResourceW(nullptr, MAKEINTRESOURCEW(kResourceCodeTable), RT_RCDATA) ||
+        !FindResourceW(nullptr, MAKEINTRESOURCEW(kResourceAux), RT_RCDATA)) {
+        out.error = ERROR_RESOURCE_DATA_NOT_FOUND;
+        return false;
     }
-
-    out.source = self_contained ? core::PayloadSource::SingleFile
-                                : core::PayloadSource::EmbeddedDll;
     wchar_t local_app_data[MAX_PATH];
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) {
@@ -99,18 +83,12 @@ bool ResolvePayload(const std::wstring& app_dir, const std::wstring& exe_path, P
     CreateDirectoryW(payload.c_str(), nullptr);
 
     out.payload_dir = payload;
-    out.dll_path = payload + L"\\DoubaoTableHook.dll";
-    if (!ExtractResource(kResourceHookDll, out.dll_path, core::PayloadFileMask::kHookDll, out)) {
-        return false;
-    }
-    if (!self_contained) {
-        return true;
-    }
-
     out.data_dir = payload;
+    out.dll_path = payload + L"\\DoubaoTableHook.dll";
     out.table_path = payload + L"\\code_table.txt";
     out.scheme_path = payload + L"\\scheme.ini";
-    return ExtractResource(kResourceCodeTable, out.table_path, core::PayloadFileMask::kCodeTable,
+    return ExtractResource(kResourceHookDll, out.dll_path, core::PayloadFileMask::kHookDll, out) &&
+           ExtractResource(kResourceCodeTable, out.table_path, core::PayloadFileMask::kCodeTable,
                            out) &&
            ExtractResource(kResourceAux, payload + L"\\aux1.tsv", core::PayloadFileMask::kAuxTable,
                            out);
