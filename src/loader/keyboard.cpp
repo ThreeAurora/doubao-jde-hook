@@ -391,6 +391,7 @@ bool KeyboardProcessor::ConsumePendingExternalReset() {
         }
     }
     if (cleared_active) {
+        punctuation_down_seen_.fill(false);
         key_state_.ResetSelection();
         ReleaseAliasKey();
         PublishRaw(RawReason::ExternalReset, RawOperation::Clear, original_len);
@@ -670,6 +671,7 @@ void KeyboardProcessor::HandleForegroundChange(HWND foreground, DWORD pid, DWORD
     const auto old_pid = raw_buffer_.ActivePid();
     const auto old_len = raw_buffer_.ActiveLength();
     raw_foreground_ = foreground;
+    punctuation_down_seen_.fill(false);
     ReleaseAliasKey();
     key_state_.ResetSelection();
     foreground_tid_ = tid;
@@ -707,6 +709,11 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     const bool down = type == WM_KEYDOWN || type == WM_SYSKEYDOWN;
     const DWORD vk = event.vkCode;
     const auto key = ClassifyKey(vk);
+    const unsigned punct_index = static_cast<unsigned>(vk) & 0xFFu;
+    if (down && key == core::RawKey::Punctuation) {
+        punctuation_down_seq_[punct_index] = raw_buffer_.ActiveSequence();
+        punctuation_down_seen_[punct_index] = true;
+    }
     const bool control_key = vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL;
     const bool alt_key = vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
     UpdateImeState(foreground_changed,
@@ -719,6 +726,7 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     }
     if (selection && selection->intercepted) {
         if (!down) {
+            punctuation_down_seen_[punct_index] = false;
             if (selection->replacement) {
                 PostAction(kMsgSelectionKey, selection->replacement,
                            reinterpret_cast<LPARAM>(selection->foreground),
@@ -729,6 +737,17 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
         reason = RawReason::SelectionUp;
         NoteDecision(reason, key, down, true);
         return true;
+    }
+    if (!down && key == core::RawKey::Punctuation) {
+        const bool known = punctuation_down_seen_[punct_index];
+        const auto down_seq = punctuation_down_seq_[punct_index];
+        punctuation_down_seen_[punct_index] = false;
+        if (!known || down_seq != raw_buffer_.ActiveSequence()) {
+            // A punctuation key held from before this raw code must not clear
+            // the new composition when it is finally released.
+            NoteDecision(RawReason::NonNavigationUp, key, down, false);
+            return false;
+        }
     }
     if (!down && vk == VK_TAB && suppress_tab_up_) {
         suppress_tab_up_ = false;
@@ -819,10 +838,15 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
         const std::size_t len = raw_buffer_.ActiveLength();
         const bool bridge_active = control_ && control_->FullPinyinBridge();
         char mapped = letter;
+        // Restore the v6.1 MappedAliasKey behavior: an even-length raw code
+        // remaps its last pair immediately. The v7.1 rewrite added
+        // composition/verification/Chinese-mode gates here; in the
+        // global-hook loader those often stay false, so xoxi never became
+        // xqxi. The old client hook did not depend on any of them.
         if (!bridge_active && scheme_.alias_remap_input_keys && !aliases_.empty() &&
             len <= aliases_.max_len() && (len % 2) == 0 && result.previous_letter) {
             const char candidate = aliases_.MapPairSecond(result.previous_letter, letter);
-            if (candidate != letter && (active_composition || DoubaoVerifiedRaw())) {
+            if (candidate != letter) {
                 mapped = candidate;
             }
         }

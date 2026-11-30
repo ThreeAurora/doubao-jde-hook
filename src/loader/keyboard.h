@@ -109,6 +109,12 @@ private:
     std::array<SelectionKey, 2> selection_keys_{};
     bool suppress_tab_up_ = false;
 
+    // A punctuation key-up must only clear a raw composition that already
+    // existed when that same key went down. Otherwise a period still held
+    // from the previous sentence can wipe the first letter of the next code.
+    std::array<std::int32_t, 256> punctuation_down_seq_{};
+    std::array<bool, 256> punctuation_down_seen_{};
+
     WORD alias_down_physical_ = 0;
     WORD alias_down_mapped_ = 0;
 
