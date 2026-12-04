@@ -56,6 +56,13 @@ DoubaoProfile ProfileV11112() {
     return p;
 }
 
+DoubaoProfile ProfileV11113() {
+    DoubaoProfile p = ProfileV11112();
+    p.version_name = "v1.1.1.13";
+    p.timestamp = 0x6b0e4a74;
+    return p;
+}
+
 DoubaoProfile ProfileV10023() {
     DoubaoProfile p;
     p.version_name = "v1.0.0.23";
@@ -156,6 +163,9 @@ bool MatchByPeHeaders(const IMAGE_NT_HEADERS64* nt, DoubaoProfile& out) {
                                nt->OptionalHeader.SizeOfImage)) {
         case ExactDoubaoVersion::V1_1_1_12:
             out = ProfileV11112();
+            return true;
+        case ExactDoubaoVersion::V1_1_1_13:
+            out = ProfileV11113();
             return true;
         case ExactDoubaoVersion::V1_0_0_23:
             out = ProfileV10023();

@@ -1,6 +1,7 @@
 #include "loader/keyboard.h"
 
 #ifdef _WIN64
+#include "common/foreground_scenario.h"
 #include "common/win_util.h"
 
 #include <imm.h>
@@ -401,6 +402,13 @@ bool KeyboardProcessor::ConsumePendingExternalReset() {
 }
 
 void KeyboardProcessor::UpdateImeState(bool foreground_changed, bool refresh) {
+    if (!input_scenario_) {
+        // 全屏图形界面不探测输入法：每次探测都是一次跨进程 IME 关联，
+        // 会把中文输入法"唤醒"到游戏窗口上，造成光标闪动和 Tab 被吞。
+        chinese_input_ = false;
+        ime_probe_pending_ = false;
+        return;
+    }
     const HKL layout = foreground_tid_ ? GetKeyboardLayout(foreground_tid_) : nullptr;
     if (layout != ime_layout_ || foreground_changed) {
         ime_layout_ = layout;
@@ -422,7 +430,7 @@ void KeyboardProcessor::RefreshImeState(WPARAM request, HWND foreground) {
         return;
     }
     LPARAM published = -1;
-    if (GetForegroundWindow() == foreground) {
+    if (GetForegroundWindow() == foreground && common::IsTextInputScenario(foreground)) {
         const auto start = common::QueryQpcNow();
         const auto result = ProbeChineseInputNow(foreground);
         published = result.chinese;
@@ -673,6 +681,9 @@ void KeyboardProcessor::HandleForegroundChange(HWND foreground, DWORD pid, DWORD
     const auto old_len = raw_buffer_.ActiveLength();
     raw_foreground_ = foreground;
     punctuation_down_seen_.fill(false);
+    suppress_tab_up_ = false;
+    input_scenario_ = common::IsTextInputScenario(foreground);
+    scenario_tick_ = GetTickCount64();
     ReleaseAliasKey();
     key_state_.ResetSelection();
     foreground_tid_ = tid;
@@ -710,6 +721,17 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     const bool down = type == WM_KEYDOWN || type == WM_SYSKEYDOWN;
     const DWORD vk = event.vkCode;
     const auto key = ClassifyKey(vk);
+    // 场景每秒最多重算一次：全屏状态可能在不变更前台窗口的情况下切换。
+    const ULONGLONG now_tick = GetTickCount64();
+    if (now_tick - scenario_tick_ >= 1000) {
+        scenario_tick_ = now_tick;
+        input_scenario_ = common::IsTextInputScenario(foreground);
+    }
+    if (!input_scenario_) {
+        // 全屏图形界面：完全透传，不记组码、不改键、不拦 Tab、不探测 IME。
+        ReleaseAliasKey();
+        return false;
+    }
     const unsigned punct_index = static_cast<unsigned>(vk) & 0xFFu;
     if (down && key == core::RawKey::Punctuation) {
         punctuation_down_seq_[punct_index] = raw_buffer_.ActiveSequence();

@@ -993,6 +993,7 @@ std::string FormatValue(Value kind, std::uint64_t value) {
                 "dll_detach",
                 "stale_thread",
                 "loader_shutdown",
+                "not_input_scenario",
             };
             static_assert(std::size(names) ==
                           static_cast<std::size_t>(ClientUninstallSource::Count));

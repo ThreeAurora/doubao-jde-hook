@@ -1036,10 +1036,12 @@ void TestPagingCallPatchVerification() {
         EXPECT(!MatchesPagingRelayPrologue(invalid_relay));
     }
 
-    // 5. Exact PE identity policy (only v1.1.1.12 and v1.0.0.23 are supported; unknown rejected)
+    // 5. Exact PE identity policy (only verified builds are supported; unknown rejected)
     {
         EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, kV11112Timestamp, kV11112ImageSize) ==
                ExactDoubaoVersion::V1_1_1_12);
+        EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, kV11113Timestamp, kV11113ImageSize) ==
+               ExactDoubaoVersion::V1_1_1_13);
         EXPECT(MatchExactDoubaoPe(kImageMachineAmd64, kV10023Timestamp, kV10023ImageSize) ==
                ExactDoubaoVersion::V1_0_0_23);
         // Unknown timestamp / size / architecture MUST be strictly rejected

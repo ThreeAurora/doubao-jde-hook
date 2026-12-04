@@ -381,6 +381,7 @@ enum class ClientUninstallSource : std::uint8_t {
     DllDetach,
     StaleThread,
     LoaderShutdown,
+    NotInputScenario,
     Count,
 };
 

@@ -10,12 +10,17 @@ namespace doubao_table::target {
 inline constexpr std::uint16_t kImageMachineAmd64 = 0x8664;
 inline constexpr std::uint32_t kV11112Timestamp = 0x6b0174c1u;
 inline constexpr std::uint32_t kV11112ImageSize = 0x02092000u;
+// v1.1.1.13：与 v1.1.1.12 同一代码布局的重新构建（文件大小、SizeOfImage、
+// 六个补丁点字节全部一致，仅 PE 时间戳不同）。
+inline constexpr std::uint32_t kV11113Timestamp = 0x6b0e4a74u;
+inline constexpr std::uint32_t kV11113ImageSize = 0x02092000u;
 inline constexpr std::uint32_t kV10023Timestamp = 0x6ae856b7u;
 inline constexpr std::uint32_t kV10023ImageSize = 0x01f8d000u;
 
 enum class ExactDoubaoVersion {
     Unsupported,
     V1_1_1_12,
+    V1_1_1_13,
     V1_0_0_23,
 };
 
@@ -30,6 +35,9 @@ inline ExactDoubaoVersion MatchExactDoubaoPe(std::uint16_t machine, std::uint32_
     }
     if (timestamp == kV11112Timestamp && image_size == kV11112ImageSize) {
         return ExactDoubaoVersion::V1_1_1_12;
+    }
+    if (timestamp == kV11113Timestamp && image_size == kV11113ImageSize) {
+        return ExactDoubaoVersion::V1_1_1_13;
     }
     if (timestamp == kV10023Timestamp && image_size == kV10023ImageSize) {
         return ExactDoubaoVersion::V1_0_0_23;

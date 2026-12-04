@@ -127,6 +127,11 @@ private:
     ULONGLONG ime_probe_tick_ = 0;
     bool ime_probe_pending_ = false;
     bool chinese_input_ = true;
+
+    // 前台是否文本输入场景。全屏图形界面为 false 时整个处理器纯透传：
+    // 不记录组码、不改键、不拦 Tab、不探测 IME。
+    bool input_scenario_ = true;
+    ULONGLONG scenario_tick_ = 0;
 };
 
 }  // namespace doubao_table::loader

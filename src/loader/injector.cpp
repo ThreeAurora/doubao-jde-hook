@@ -1,6 +1,8 @@
 #include "loader/injector.h"
 
 #ifdef _WIN64
+#include "common/foreground_scenario.h"
+
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -787,6 +789,19 @@ void ServiceManager::EnsureClientHookForForeground() {
     const DWORD thread = GetWindowThreadProcessId(fg, &pid);
     if (!thread || pid == GetCurrentProcessId() ||
         pid == service_pid_.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // 只给真正的文本输入场景注入。全屏图形界面（游戏、全屏视频）没有输入框，
+    // 注入进去只会让游戏线程替我们加载 DLL、拖慢输入，没有任何收益。
+    if (!common::IsTextInputScenario(fg)) {
+        for (auto it = client_hooks_.begin(); it != client_hooks_.end();) {
+            if (it->pid == pid && it->tid == thread) {
+                RemoveClientRegistration(*it, ClientUninstallSource::NotInputScenario);
+                it = client_hooks_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         return;
     }
     bool already_hooked = false;
