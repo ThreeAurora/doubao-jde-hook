@@ -627,6 +627,17 @@ constexpr Schema kSchemas[] = {
          {"reason", Value::BridgeResetReason},
          {"count"},
      }},
+    {"scenario_change",
+     {
+         {"text_input"},
+         {"window_id"},
+         {"foreground_pid"},
+         {"covers_monitor"},
+         {"maximized"},
+         {"framed"},
+         {"shell_surface"},
+         {"notification_state"},
+     }},
 };
 static_assert(std::size(kSchemas) == static_cast<std::size_t>(DiagEventId::Count));
 

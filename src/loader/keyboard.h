@@ -60,6 +60,7 @@ private:
     void ReportSlowCallback(std::uint64_t callback, std::uint64_t start, std::uint64_t local_end,
                             std::uint64_t end, bool forwarded);
     void HandleForegroundChange(HWND foreground, DWORD pid, DWORD tid);
+    void UpdateScenario(HWND foreground, DWORD pid);
     bool ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& event, core::RawReason& reason);
     bool PostAction(UINT message, WPARAM wparam, LPARAM lparam, core::AsyncActionKind action,
                     HWND foreground);
@@ -131,6 +132,7 @@ private:
     // 前台是否文本输入场景。全屏图形界面为 false 时整个处理器纯透传：
     // 不记录组码、不改键、不拦 Tab、不探测 IME。
     bool input_scenario_ = true;
+    bool scenario_initialized_ = false;
     ULONGLONG scenario_tick_ = 0;
 };
 

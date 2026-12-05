@@ -430,7 +430,8 @@ void KeyboardProcessor::RefreshImeState(WPARAM request, HWND foreground) {
         return;
     }
     LPARAM published = -1;
-    if (GetForegroundWindow() == foreground && common::IsTextInputScenario(foreground)) {
+    if (foreground && GetForegroundWindow() == foreground &&
+        common::IsTextInputScenario(foreground)) {
         const auto start = common::QueryQpcNow();
         const auto result = ProbeChineseInputNow(foreground);
         published = result.chinese;
@@ -675,6 +676,21 @@ void KeyboardProcessor::ReportSlowCallback(std::uint64_t callback, std::uint64_t
                   summary ? 0 : kFlight);
 }
 
+void KeyboardProcessor::UpdateScenario(HWND foreground, DWORD pid) {
+    const auto verdict = common::EvaluateTextInputScenario(foreground);
+    if (scenario_initialized_ && verdict.text_input == input_scenario_) {
+        return;
+    }
+    scenario_initialized_ = true;
+    input_scenario_ = verdict.text_input;
+    EmitDiagEvent(control_, DiagEventId::ScenarioChange, DiagLevel::Info,
+                  {verdict.text_input, WindowToken(HwndId(foreground)), pid,
+                   verdict.covers_monitor, verdict.maximized, verdict.framed,
+                   verdict.shell_surface,
+                   static_cast<std::uint64_t>(verdict.notification_state)},
+                  0);
+}
+
 void KeyboardProcessor::HandleForegroundChange(HWND foreground, DWORD pid, DWORD tid) {
     const auto old_window = raw_buffer_.ActiveWindow();
     const auto old_pid = raw_buffer_.ActivePid();
@@ -682,7 +698,7 @@ void KeyboardProcessor::HandleForegroundChange(HWND foreground, DWORD pid, DWORD
     raw_foreground_ = foreground;
     punctuation_down_seen_.fill(false);
     suppress_tab_up_ = false;
-    input_scenario_ = common::IsTextInputScenario(foreground);
+    UpdateScenario(foreground, pid);
     scenario_tick_ = GetTickCount64();
     ReleaseAliasKey();
     key_state_.ResetSelection();
@@ -725,7 +741,11 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     const ULONGLONG now_tick = GetTickCount64();
     if (now_tick - scenario_tick_ >= 1000) {
         scenario_tick_ = now_tick;
-        input_scenario_ = common::IsTextInputScenario(foreground);
+        const bool was_scenario = input_scenario_;
+        UpdateScenario(foreground, pid);
+        if (was_scenario && !input_scenario_) {
+            ReleaseAliasKey();
+        }
     }
     if (!input_scenario_) {
         // 全屏图形界面：完全透传，不记组码、不改键、不拦 Tab、不探测 IME。

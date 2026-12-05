@@ -84,6 +84,7 @@ enum class DiagEventId : std::uint16_t {
     BridgeEcho,
     BridgeSync,
     BridgeSessionReset,
+    ScenarioChange,
     Count,
 };
 
