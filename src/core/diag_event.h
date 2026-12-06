@@ -87,6 +87,7 @@ enum class DiagEventId : std::uint16_t {
     ScenarioChange,
     ImeModeChange,
     CapsResync,
+    CommitText,
     Count,
 };
 

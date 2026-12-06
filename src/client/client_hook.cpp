@@ -663,6 +663,48 @@ void SetSelfModule(HMODULE module) { g_self_module = module; }
 
 HMODULE SelfModule() { return g_self_module; }
 
+void PublishCommitText(void* window) {
+    const HWND hwnd = reinterpret_cast<HWND>(window);
+    const HIMC context = hwnd ? ImmGetContext(hwnd) : nullptr;
+    if (!context) {
+        return;
+    }
+    std::string utf8;
+    const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR, nullptr, 0);
+    if (bytes > 0) {
+        std::wstring text(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
+        const LONG copied = ImmGetCompositionStringW(context, GCS_RESULTSTR, text.data(), bytes);
+        if (copied > 0) {
+            text.resize(static_cast<std::size_t>(copied) / sizeof(wchar_t));
+            const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                                 static_cast<int>(text.size()), nullptr, 0, nullptr,
+                                                 nullptr);
+            if (size > 0) {
+                utf8.resize(static_cast<std::size_t>(size));
+                WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                    utf8.data(), size, nullptr, nullptr);
+            }
+        }
+    }
+    ImmReleaseContext(hwnd, context);
+
+    // 诊断参数只有 8 个 64 位槽：长度 + FNV-1a 指纹 + 最多 48 字节原文（小端打包）。
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char byte : utf8) {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    std::uint64_t chunks[6] = {};
+    for (std::size_t i = 0; i < utf8.size() && i < sizeof(chunks) * 8; ++i) {
+        chunks[i / 8] |= static_cast<std::uint64_t>(static_cast<unsigned char>(utf8[i]))
+                         << ((i % 8) * 8);
+    }
+    common::BufferDiagEvent(core::DiagRole::Client, core::DiagEventId::CommitText,
+                            core::DiagLevel::Info,
+                            {utf8.size(), hash, chunks[0], chunks[1], chunks[2], chunks[3],
+                             chunks[4], chunks[5]});
+}
+
 void PublishCompositionState(ClientMessageClass message_class) {
     if (tl_in_bridge_sync || tl_probing_composition) {
         return;

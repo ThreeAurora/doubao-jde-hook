@@ -41,6 +41,9 @@ void HandleClientHookMessage(WPARAM wparam, LPARAM lparam) {
         if (category != ClientMessageClass::None) {
             doubao_table::client::PublishCompositionState(category);
         }
+        if (message->message == WM_IME_COMPOSITION && (message->lParam & GCS_RESULTSTR) != 0) {
+            doubao_table::client::PublishCommitText(message->hwnd);
+        }
     }
     doubao_table::client::EnsureClientHook();
 }

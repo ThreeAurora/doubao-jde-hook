@@ -656,6 +656,17 @@ constexpr Schema kSchemas[] = {
          {"scenario"},
          {"raw_len"},
      }},
+    {"commit_text",
+     {
+         {"length"},
+         {"hash"},
+         {"c0"},
+         {"c1"},
+         {"c2"},
+         {"c3"},
+         {"c4"},
+         {"c5"},
+     }},
 };
 static_assert(std::size(kSchemas) == static_cast<std::size_t>(DiagEventId::Count));
 
