@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -430,6 +431,74 @@ int SyncFullPinyinComposition(const char* pipe, int key, unsigned long long time
     return result;
 }
 
+// 把「豆包真正交给应用的上屏串」记进诊断。这是唯一能和屏幕对得上的证据：
+// 我们插了候选、它却提交了别的，看这一条就知道提交的是什么。
+void EmitCommitTextBytes(std::string_view utf8) {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char byte : utf8) {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    std::uint64_t chunks[6] = {};
+    for (std::size_t i = 0; i < utf8.size() && i < sizeof(chunks) * 8; ++i) {
+        chunks[i / 8] |= static_cast<std::uint64_t>(static_cast<unsigned char>(utf8[i]))
+                         << ((i % 8) * 8);
+    }
+    common::BufferDiagEvent(core::DiagRole::Client, core::DiagEventId::CommitText,
+                            core::DiagLevel::Info,
+                            {utf8.size(), hash, chunks[0], chunks[1], chunks[2], chunks[3],
+                             chunks[4], chunks[5]});
+}
+
+int FinishKeyEvent(int result, const char* commit, const int* commit_length) {
+    if (commit && commit_length && *commit_length > 0 && *commit_length <= 256) {
+        const std::size_t size = static_cast<std::size_t>(*commit_length);
+        std::string_view raw(commit, size);
+        // RPC 这一路不保证 UTF-8：先验一下，非法就按系统代码页（936）转。
+        bool utf8_ok = true;
+        for (std::size_t i = 0; i < raw.size() && utf8_ok;) {
+            const unsigned char c = static_cast<unsigned char>(raw[i]);
+            std::size_t need = 0;
+            if (c < 0x80) {
+                need = 1;
+            } else if ((c & 0xE0) == 0xC0) {
+                need = 2;
+            } else if ((c & 0xF0) == 0xE0) {
+                need = 3;
+            } else if ((c & 0xF8) == 0xF0) {
+                need = 4;
+            } else {
+                utf8_ok = false;
+            }
+            if (utf8_ok && i + need > raw.size()) {
+                utf8_ok = false;
+            }
+            i += need ? need : 1;
+        }
+        std::string converted;
+        if (!utf8_ok) {
+            const int wide = MultiByteToWideChar(936, 0, raw.data(), static_cast<int>(raw.size()),
+                                                 nullptr, 0);
+            if (wide > 0) {
+                std::wstring text(static_cast<std::size_t>(wide), L'\0');
+                MultiByteToWideChar(936, 0, raw.data(), static_cast<int>(raw.size()), text.data(),
+                                    wide);
+                const int bytes = WideCharToMultiByte(CP_UTF8, 0, text.data(), wide, nullptr, 0,
+                                                      nullptr, nullptr);
+                if (bytes > 0) {
+                    converted.resize(static_cast<std::size_t>(bytes));
+                    WideCharToMultiByte(CP_UTF8, 0, text.data(), wide, converted.data(), bytes,
+                                        nullptr, nullptr);
+                }
+            }
+            EmitCommitTextBytes(converted.empty() ? raw : std::string_view(converted));
+        } else {
+            EmitCommitTextBytes(raw);
+        }
+    }
+    return result;
+}
+
 int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp,
                          const char* process, int arg5, int arg6, int arg7, int arg8,
                          unsigned char arg9, char* commit, int commit_capacity, int* commit_length,
@@ -462,10 +531,12 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                 if (!expansion.letters.empty()) {
                     Emit(control, DiagEventId::BridgeKeyResult, DiagLevel::Trace,
                          {DiagCode(BridgeRoute::Sync), raw.size(), generation, DiagCode(status)});
-                    return SyncFullPinyinComposition(
-                        pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, control,
-                        generation, raw, expansion.letters, commit, commit_capacity, commit_length,
-                        comp, comp_capacity, comp_length, cursor);
+                    return FinishKeyEvent(
+                        SyncFullPinyinComposition(
+                            pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, control,
+                            generation, raw, expansion.letters, commit, commit_capacity,
+                            commit_length, comp, comp_capacity, comp_length, cursor),
+                        commit, commit_length);
                 }
             } else if (key == VK_BACK) {
                 Emit(control, DiagEventId::BridgeKeyResult, DiagLevel::Info,
@@ -473,10 +544,12 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                      kFlight);
                 // Backspace emptied raw keys: cancel active Doubao composition if non-empty,
                 // never backspace past an empty composition.
-                return SyncFullPinyinComposition(
-                    pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, control,
-                    generation, std::string(), std::string(), commit, commit_capacity,
-                    commit_length, comp, comp_capacity, comp_length, cursor);
+                return FinishKeyEvent(
+                    SyncFullPinyinComposition(
+                        pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, control,
+                        generation, std::string(), std::string(), commit, commit_capacity,
+                        commit_length, comp, comp_capacity, comp_length, cursor),
+                    commit, commit_length);
             }
         }
 
@@ -492,17 +565,21 @@ int __cdecl HookKeyEvent(const char* pipe, int key, unsigned long long timestamp
                 const char* p;
                 ~SessionResetGuard() { ResetPipeSession(p); }
             } reset_guard{pipe};
-            return g_orig_key_event.load()(pipe, key, timestamp, process, arg5, arg6, arg7, arg8,
-                                           arg9, commit, commit_capacity, commit_length, comp,
-                                           comp_capacity, comp_length, cursor);
+            return FinishKeyEvent(
+                g_orig_key_event.load()(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9,
+                                        commit, commit_capacity, commit_length, comp, comp_capacity,
+                                        comp_length, cursor),
+                commit, commit_length);
         }
     } else {
         InvalidateAllSessions();
     }
 
-    return g_orig_key_event.load()(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9,
-                                   commit, commit_capacity, commit_length, comp, comp_capacity,
-                                   comp_length, cursor);
+    return FinishKeyEvent(
+        g_orig_key_event.load()(pipe, key, timestamp, process, arg5, arg6, arg7, arg8, arg9, commit,
+                                commit_capacity, commit_length, comp, comp_capacity, comp_length,
+                                cursor),
+        commit, commit_length);
 }
 
 struct ImportHook {
@@ -689,20 +766,7 @@ void PublishCommitText(void* window) {
     ImmReleaseContext(hwnd, context);
 
     // 诊断参数只有 8 个 64 位槽：长度 + FNV-1a 指纹 + 最多 48 字节原文（小端打包）。
-    std::uint64_t hash = 1469598103934665603ull;
-    for (const unsigned char byte : utf8) {
-        hash ^= byte;
-        hash *= 1099511628211ull;
-    }
-    std::uint64_t chunks[6] = {};
-    for (std::size_t i = 0; i < utf8.size() && i < sizeof(chunks) * 8; ++i) {
-        chunks[i / 8] |= static_cast<std::uint64_t>(static_cast<unsigned char>(utf8[i]))
-                         << ((i % 8) * 8);
-    }
-    common::BufferDiagEvent(core::DiagRole::Client, core::DiagEventId::CommitText,
-                            core::DiagLevel::Info,
-                            {utf8.size(), hash, chunks[0], chunks[1], chunks[2], chunks[3],
-                             chunks[4], chunks[5]});
+    EmitCommitTextBytes(utf8);
 }
 
 void PublishCompositionState(ClientMessageClass message_class) {

@@ -571,6 +571,53 @@ bool KeyboardProcessor::TryScheduleDirectSimpleSelection(WORD key) {
     return true;
 }
 
+// 空格接管：只有「豆包报中文态 + 豆包确实在组字 + 我们的组码非空 + 词表命中 + 豆包组码串与镜像一致」
+// 同时成立，才由我们直上屏第一条。任何一条不满足一律放行，宁可让豆包自己提交，也不吞空格。
+bool KeyboardProcessor::TryScheduleSpaceCommit(HWND foreground) {
+    if (!control_ || !control_->CompositionActive()) {
+        return false;
+    }
+    const std::size_t len = raw_buffer_.ActiveLength();
+    if (len == 0) {
+        return false;
+    }
+    std::string code = raw_buffer_.ActiveKeys();
+    std::vector<std::string> matches;
+    {
+        std::unique_lock<std::mutex> lock(table_mutex_, std::try_to_lock);
+        if (!lock.owns_lock() || !code_table_->loaded()) {
+            return false;
+        }
+        matches = code_table_->Matches(code, 1, aliases_, scheme_.alias_exclude_abbreviated);
+    }
+    if (matches.empty()) {
+        return false;
+    }
+    // 豆包的候选就绪码可能比镜像落后一键，两种都接受；只要不能对上就不接管。
+    core::IpcReadStatus status;
+    unsigned attempts = 0;
+    LONG version = 0;
+    const auto native = control_->CandidateReadyCode(status, &attempts, &version);
+    const bool exact = native == code;
+    const bool lagged = !exact && native.size() + 1 == code.size() &&
+                        code.compare(0, native.size(), native) == 0;
+    if (!exact && !lagged) {
+        return false;
+    }
+    std::unique_ptr<DirectCommit> action(new DirectCommit{matches.front()});
+    const bool post = PostAction(kMsgDirectCommit, reinterpret_cast<WPARAM>(foreground),
+                                 reinterpret_cast<LPARAM>(action.get()),
+                                 AsyncActionKind::DirectCommit, foreground);
+    if (!post) {
+        return false;
+    }
+    action.release();
+    raw_buffer_.ClearActive();
+    key_state_.ResetSelection();
+    PublishRaw(RawReason::Commit, RawOperation::Clear, len);
+    return true;
+}
+
 void KeyboardProcessor::ScheduleFlushAsLiteral(std::string text) {
     auto action = std::make_unique<std::string>(std::move(text));
     if (PostAction(kMsgFlushLiteral, reinterpret_cast<WPARAM>(raw_foreground_),
@@ -829,6 +876,12 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
             return false;
         }
     }
+    if (!down && vk == VK_SPACE && suppress_space_up_) {
+        suppress_space_up_ = false;
+        reason = RawReason::Commit;
+        NoteDecision(reason, key, down, true);
+        return true;
+    }
     if (!down && vk == VK_TAB && suppress_tab_up_) {
         suppress_tab_up_ = false;
         reason = RawReason::PageUp;
@@ -861,6 +914,12 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     const bool active_composition = control_ && control_->CompositionActive();
 
     if (chinese_input_ && down && !shortcut && !shift && raw_buffer_.ActiveLength() != 0) {
+        if (vk == VK_SPACE && TryScheduleSpaceCommit(foreground)) {
+            suppress_space_up_ = true;
+            reason = RawReason::Commit;
+            NoteDecision(reason, key, down, true);
+            return true;
+        }
         if (scheme_.enable_semicolon_apostrophe && selection) {
             if (TryScheduleDirectSimpleSelection(static_cast<WORD>(vk))) {
                 selection->intercepted = true;
