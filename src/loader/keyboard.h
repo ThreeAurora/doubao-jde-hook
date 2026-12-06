@@ -61,6 +61,7 @@ private:
                             std::uint64_t end, bool forwarded);
     void HandleForegroundChange(HWND foreground, DWORD pid, DWORD tid);
     void UpdateScenario(HWND foreground, DWORD pid);
+    void ReportImeMode(bool previous, std::uint64_t layout, unsigned source);
     bool ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& event, core::RawReason& reason);
     bool PostAction(UINT message, WPARAM wparam, LPARAM lparam, core::AsyncActionKind action,
                     HWND foreground);

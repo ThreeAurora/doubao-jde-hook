@@ -24,3 +24,6 @@ analysis/
 *.md
 !README.md
 *.zip
+
+# 本地临时编译目录（测试二进制）
+build/

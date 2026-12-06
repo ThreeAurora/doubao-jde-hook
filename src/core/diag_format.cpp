@@ -638,6 +638,24 @@ constexpr Schema kSchemas[] = {
          {"shell_surface"},
          {"notification_state"},
      }},
+    {"ime_mode_change",
+     {
+         {"chinese_input"},
+         {"previous"},
+         {"layout"},
+         {"thread_id"},
+         {"foreground_pid"},
+         {"source"},
+         {"scenario"},
+         {"raw_len"},
+     }},
+    {"caps_resync",
+     {
+         {"internal"},
+         {"system"},
+         {"scenario"},
+         {"raw_len"},
+     }},
 };
 static_assert(std::size(kSchemas) == static_cast<std::size_t>(DiagEventId::Count));
 

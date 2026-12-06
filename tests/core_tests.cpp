@@ -462,6 +462,33 @@ void TestBridgeSessionCalibration() {
     }
 }
 
+// 场景闸门（全屏游戏）会整段丢弃按键，CapsLock 的内部记账会和系统真实状态错位。
+// 错位后每个字母都被当成大写压制、永不产生组码，表现为"挂接掉了"。以系统状态为准自愈。
+void TestCapsLockResync() {
+    RawBufferManager raw;
+    RawKeyState keys;
+    raw.SetForeground(31, 301);
+
+    EXPECT(!keys.SyncCapsLock(false));
+    EXPECT(keys.Apply(raw, {RawKey::CapsLock, true}, true, false).effect == RawKeyEffect::None);
+    EXPECT(keys.CapsLockOn());  // 正常情况下跟着按键翻转
+
+    // 全屏里把大写关掉：内部还停在开，回来第一个键必须自动纠正。
+    EXPECT(keys.SyncCapsLock(false));
+    EXPECT(!keys.CapsLockOn());
+    EXPECT(keys.Apply(raw, {RawKey::Letter, true, 'a'}, true, false).effect == RawKeyEffect::Appended);
+    EXPECT(raw.ActiveKeys() == "a");
+
+    // 反向错位：系统开着大写、内部记成关，纠正后字母必须被压制并清组码。
+    EXPECT(keys.SyncCapsLock(true));
+    EXPECT(keys.CapsLockOn());
+    EXPECT(keys.Apply(raw, {RawKey::Letter, true, 'b'}, true, false).effect == RawKeyEffect::Changed);
+    EXPECT(raw.ActiveKeys().empty());
+
+    // 一致时不得报纠正，避免每次按键都写诊断。
+    EXPECT(!keys.SyncCapsLock(true));
+}
+
 void TestRawKeyState() {
     const RawKeyEvent upper_a{RawKey::Letter, true, 'a', true};
     const RawKeyEvent lower_b{RawKey::Letter, true, 'b'};
@@ -1450,6 +1477,7 @@ int main() {
     TestShuangpinAbbreviatedSentenceBridge();
     TestBridgeSessionCalibration();
     TestRawKeyState();
+    TestCapsLockResync();
     TestCompositionResetGenerations();
     TestRawBufferAndBridgeEndToEnd();
     TestMultiClientResetQueue();

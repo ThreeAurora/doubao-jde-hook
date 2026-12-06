@@ -285,7 +285,10 @@ DWORD WINAPI KeyboardProcessor::HookThreadProc(LPVOID param) {
             if (msg.message == kMsgImeResult && msg.wParam == self.ime_probe_request_) {
                 self.ime_probe_pending_ = false;
                 if (msg.lParam >= 0) {
-                    self.chinese_input_ = msg.lParam != 0;
+                    const bool next = msg.lParam != 0;
+                    const bool previous = self.chinese_input_;
+                    self.chinese_input_ = next;
+                    self.ReportImeMode(previous, 0, 1);
                 }
             } else if (msg.message == kMsgSetBridgeMode && self.control_) {
                 self.control_->SetFullPinyinBridge(msg.wParam != 0);
@@ -401,12 +404,27 @@ bool KeyboardProcessor::ConsumePendingExternalReset() {
     return cleared_active;
 }
 
+void KeyboardProcessor::ReportImeMode(bool previous, std::uint64_t layout, unsigned source) {
+    if (chinese_input_ == previous) {
+        return;
+    }
+    // 输入态是整条链路的总闸：false 时按键一律按英文处理，不记组码、
+    // 不请求候选。状态切换必须留痕，否则"掉挂接"无从定位。
+    EmitDiagEvent(control_, DiagEventId::ImeModeChange, DiagLevel::Info,
+                  {chinese_input_, previous, layout, foreground_tid_,
+                   raw_buffer_.ActivePid(), source, input_scenario_,
+                   raw_buffer_.ActiveLength()},
+                  0);
+}
+
 void KeyboardProcessor::UpdateImeState(bool foreground_changed, bool refresh) {
+    const bool previous = chinese_input_;
     if (!input_scenario_) {
         // 全屏图形界面不探测输入法：每次探测都是一次跨进程 IME 关联，
         // 会把中文输入法"唤醒"到游戏窗口上，造成光标闪动和 Tab 被吞。
         chinese_input_ = false;
         ime_probe_pending_ = false;
+        ReportImeMode(previous, 0, 2);
         return;
     }
     const HKL layout = foreground_tid_ ? GetKeyboardLayout(foreground_tid_) : nullptr;
@@ -417,6 +435,7 @@ void KeyboardProcessor::UpdateImeState(bool foreground_changed, bool refresh) {
         ++ime_probe_request_;
         refresh = true;
     }
+    ReportImeMode(previous, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(layout)), 0);
     const ULONGLONG now = GetTickCount64();
     if (raw_foreground_ && !ime_probe_pending_ && (refresh || now - ime_probe_tick_ >= 80)) {
         ime_probe_tick_ = now;
@@ -857,6 +876,13 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     }
 
     const char letter = key == core::RawKey::Letter ? static_cast<char>(vk - 'A' + 'a') : '\0';
+    const bool caps_system = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
+    if (key_state_.SyncCapsLock(caps_system)) {
+        EmitDiagEvent(control_, DiagEventId::CapsResync, DiagLevel::Info,
+                      {key_state_.CapsLockOn(), caps_system, input_scenario_,
+                       raw_buffer_.ActiveLength()},
+                      0);
+    }
     const auto before = raw_buffer_.ActiveLength();
     auto result = key_state_.Apply(raw_buffer_, {key, down, letter, shift, shortcut},
                                    chinese_input_, active_composition);
