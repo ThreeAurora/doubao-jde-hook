@@ -571,63 +571,6 @@ bool KeyboardProcessor::TryScheduleDirectSimpleSelection(WORD key) {
     return true;
 }
 
-// 空格接管：只有「组码非空 + 词表命中 + 豆包候选就绪码与镜像对得上 + 候选序号不落后」
-// 同时成立，才由我们直上屏第一条。任何一条不满足一律放行，宁可让豆包自己提交，也不吞空格。
-//
-// 注意：不能用 control_->CompositionActive() 当门槛 —— 它由客户端钩子写入，而豆包走 TSF，
-// 客户端在豆包窗口里探测结果是 inactive（见 composition_probe tsf=inactive），
-// 拿它当判据会让接管永不触发（2026-12-06 15:15 pkq 复现即为此）。
-bool KeyboardProcessor::TryScheduleSpaceCommit(HWND foreground) {
-    const std::size_t len = raw_buffer_.ActiveLength();
-    std::string code = len != 0 ? raw_buffer_.ActiveKeys() : std::string();
-    const bool composition = control_ && control_->CompositionActive();
-
-    std::vector<std::string> matches;
-    bool table_ready = false;
-    if (len != 0) {
-        std::unique_lock<std::mutex> lock(table_mutex_, std::try_to_lock);
-        if (lock.owns_lock() && code_table_->loaded()) {
-            table_ready = true;
-            matches = code_table_->Matches(code, 1, aliases_, scheme_.alias_exclude_abbreviated);
-        }
-    }
-
-    core::IpcReadStatus status;
-    unsigned attempts = 0;
-    LONG version = 0;
-    std::string ready;
-    if (control_ && table_ready) {
-        ready = control_->CandidateReadyCode(status, &attempts, &version);
-    }
-    const bool exact = !ready.empty() && ready == code;
-    const bool lagged = !exact && !ready.empty() && ready.size() + 1 == code.size() &&
-                        code.compare(0, ready.size(), ready) == 0;
-    const LONG ready_seq = control_ ? control_->CandidateReadySeq() : 0;
-    const std::int32_t raw_seq = raw_buffer_.ActiveSequence();
-    const bool fresh = control_ && ready_seq >= raw_seq;
-    const bool take = table_ready && !matches.empty() && (exact || lagged) && fresh;
-
-    EmitDiagEvent(control_, DiagEventId::SpaceGate, take ? DiagLevel::Info : DiagLevel::Trace,
-                  {take ? 1u : 0u, composition, len, ready.size(), !matches.empty(),
-                   exact ? 2u : (lagged ? 1u : 0u), DiagCode(ready_seq), DiagCode(raw_seq)},
-                  kFlight);
-    if (!take) {
-        return false;
-    }
-    std::unique_ptr<DirectCommit> action(new DirectCommit{std::move(matches.front())});
-    const bool post = PostAction(kMsgDirectCommit, reinterpret_cast<WPARAM>(foreground),
-                                 reinterpret_cast<LPARAM>(action.get()),
-                                 AsyncActionKind::DirectCommit, foreground);
-    if (!post) {
-        return false;
-    }
-    action.release();
-    raw_buffer_.ClearActive();
-    key_state_.ResetSelection();
-    PublishRaw(RawReason::Commit, RawOperation::Clear, len);
-    return true;
-}
-
 void KeyboardProcessor::ScheduleFlushAsLiteral(std::string text) {
     auto action = std::make_unique<std::string>(std::move(text));
     if (PostAction(kMsgFlushLiteral, reinterpret_cast<WPARAM>(raw_foreground_),
@@ -886,12 +829,6 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
             return false;
         }
     }
-    if (!down && vk == VK_SPACE && suppress_space_up_) {
-        suppress_space_up_ = false;
-        reason = RawReason::Commit;
-        NoteDecision(reason, key, down, true);
-        return true;
-    }
     if (!down && vk == VK_TAB && suppress_tab_up_) {
         suppress_tab_up_ = false;
         reason = RawReason::PageUp;
@@ -924,12 +861,6 @@ bool KeyboardProcessor::ProcessKeyLocal(WPARAM type, const KBDLLHOOKSTRUCT& even
     const bool active_composition = control_ && control_->CompositionActive();
 
     if (chinese_input_ && down && !shortcut && !shift && raw_buffer_.ActiveLength() != 0) {
-        if (vk == VK_SPACE && TryScheduleSpaceCommit(foreground)) {
-            suppress_space_up_ = true;
-            reason = RawReason::Commit;
-            NoteDecision(reason, key, down, true);
-            return true;
-        }
         if (scheme_.enable_semicolon_apostrophe && selection) {
             if (TryScheduleDirectSimpleSelection(static_cast<WORD>(vk))) {
                 selection->intercepted = true;

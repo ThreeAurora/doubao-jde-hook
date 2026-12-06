@@ -76,7 +76,6 @@ private:
     void ReleaseAliasKey();
     bool DoubaoVerifiedRaw();
     bool TryScheduleDirectSimpleSelection(WORD key);
-    bool TryScheduleSpaceCommit(HWND foreground);
     void ScheduleFlushAsLiteral(std::string text);
 
     core::Scheme scheme_;
@@ -111,7 +110,6 @@ private:
     };
     std::array<SelectionKey, 2> selection_keys_{};
     bool suppress_tab_up_ = false;
-    bool suppress_space_up_ = false;
 
     // A punctuation key-up must only clear a raw composition that already
     // existed when that same key went down. Otherwise a period still held
