@@ -341,6 +341,13 @@ void KeyboardProcessor::PublishRaw(RawReason reason, RawOperation operation, std
     }
     NoteRaw(RawOperation::Publish, reason, published_length_, raw.size(), control_ != nullptr);
     published_length_ = raw.size();
+    // 组码内容必须留痕：只记长度无法区分 pkq / pkqr，也就无法解释"上屏成了什么"。
+    // 码是纯字母，8 字节足够覆盖最长组码。
+    std::uint64_t packed = 0;
+    for (std::size_t i = 0; i < raw.size() && i < sizeof(packed); ++i) {
+        packed |= static_cast<std::uint64_t>(static_cast<unsigned char>(raw[i])) << (i * 8);
+    }
+    EmitDiagEvent(control_, DiagEventId::RawText, DiagLevel::Info, {raw.size(), packed}, kFlight);
 }
 
 void KeyboardProcessor::NoteDecision(RawReason reason, core::RawKey key, bool down,
@@ -654,6 +661,17 @@ LRESULT KeyboardProcessor::ProcessKey(int code, WPARAM type, const KBDLLHOOKSTRU
     const auto start = common::QueryQpcNow();
     const auto callback = control_->MarkLlEnter();
     const bool synthetic = event->dwExtraInfo == kSyntheticKeyTag;
+    // 每键留痕：只要钩子收到键就一定有一条。用来判定「钩子没收到键」（整段空白）
+    // 与「收到键但拒绝处理」（有 ll_key、无 raw 变化）这两件事。
+    const auto key_tick = GetTickCount64();
+    const auto key_gap = last_ll_key_tick_ ? key_tick - last_ll_key_tick_ : 0;
+    last_ll_key_tick_ = key_tick;
+    EmitDiagEvent(
+        control_, DiagEventId::LlKey, DiagLevel::Info,
+        {event->vkCode, (type == WM_KEYDOWN || type == WM_SYSKEYDOWN) ? 1ull : 0ull, key_gap,
+         input_scenario_ ? 1ull : 0ull, chinese_input_ ? 1ull : 0ull, raw_buffer_.ActiveLength(),
+         event->flags, synthetic ? 1ull : 0ull},
+        kFlight);
     const auto before = KeyStateBits();
     auto reason = RawReason::None;
     const bool swallowed = !synthetic && ProcessKeyLocal(type, *event, reason);

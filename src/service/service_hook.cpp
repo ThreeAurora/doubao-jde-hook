@@ -336,8 +336,15 @@ void PrependCodeTable(const unsigned char* engine, void* result, std::uint64_t c
     if (g_profile.can_call_input_state) {
         raw = g_native.input_state();
         raw_size = raw ? raw->size : 0;
-        if (code.empty() && raw) {
-            code = NormalizeNativeCode(*raw);
+        // 组码一律以豆包自己的输入串为准。钩子自己的按键累计只当旁证：
+        // 钩子偶尔会漏掉单个按键（系统跳过那一次投递），一旦漏键，我们算出来的
+        // 组码就和豆包手里的不一致，候选会按错码去算。豆包手里的串永远是对的。
+        // 只有在正常化后确实拿到字母串时才覆盖，避免把有效组码清空。
+        if (raw && raw_size > 0) {
+            auto native_code = NormalizeNativeCode(*raw);
+            if (!native_code.empty()) {
+                code = std::move(native_code);
+            }
         }
     } else if (!code.empty()) {
         local_raw.size = code.size();

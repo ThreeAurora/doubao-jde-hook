@@ -667,6 +667,22 @@ constexpr Schema kSchemas[] = {
          {"c4"},
          {"c5"},
      }},
+    {"raw_text",
+     {
+         {"length"},
+         {"packed"},
+     }},
+    {"ll_key",
+     {
+         {"vk"},
+         {"down"},
+         {"gap_ms"},
+         {"scenario"},
+         {"chinese"},
+         {"raw_len"},
+         {"flags"},
+         {"synthetic"},
+     }},
 };
 static_assert(std::size(kSchemas) == static_cast<std::size_t>(DiagEventId::Count));
 

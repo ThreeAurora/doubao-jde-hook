@@ -135,6 +135,10 @@ private:
     bool input_scenario_ = true;
     bool scenario_initialized_ = false;
     ULONGLONG scenario_tick_ = 0;
+
+    // 上一枚被钩子看到的按键时刻（毫秒）。用来量「两键之间隔了多久」：
+    // 打字时出现几秒的间隔，就说明那一串键根本没进钩子。
+    ULONGLONG last_ll_key_tick_ = 0;
 };
 
 }  // namespace doubao_table::loader
