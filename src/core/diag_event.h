@@ -90,6 +90,7 @@ enum class DiagEventId : std::uint16_t {
     CommitText,
     RawText,
     LlKey,
+    SpaceGate,
     Count,
 };
 
