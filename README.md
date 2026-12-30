@@ -1,4 +1,13 @@
-# 豆包简单鹤（jde）
+# 豆包简单鹤（JDE）· 已停止维护
+
+> [!IMPORTANT]
+> **豆包简单鹤电脑版已停止维护。后续更新请前往 [豆码 Douma](https://github.com/ThreeAurora/douma)。**
+>
+> 豆码支持 Windows 和 Android，可以导入不同的码表、切换方案，管理个人词库。简单鹤音形是其中一个方案，也是首次使用时的默认方案。
+>
+> [下载豆码](https://github.com/ThreeAurora/douma/releases) · [查看兼容版本与安装指南](https://github.com/ThreeAurora/douma/blob/main/docs/guide.md#安装豆码) · [迁移词库](https://github.com/ThreeAurora/douma/blob/main/docs/guide.md#更换词库)
+
+## 历史版本说明
 
 把简单鹤（以及自定义码表）接进豆包输入法：**豆包自己的候选窗、整句、动态排序和联想全部保留，只把码表命中的词条按规则插到候选前面。**
 
